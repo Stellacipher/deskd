@@ -90,8 +90,12 @@ fn clean_or_failed() {
         "{}",
         scan.ran
     );
-    // It couldn't read some files, so it isn't known to be clean.
+    // Some files couldn't be read, as always when a user scans the whole system.
     let scan = run(&["clamav-scan", "home"], &format!("{summary}; exit 2"), "");
+    let text = "-u normal -- ClamAV: Home Nothing found in 3 files. Some couldn't be read";
+    assert!(scan.ran.contains(text), "{}", scan.ran);
+    // It didn't get to the end.
+    let scan = run(&["clamav-scan", "home"], "echo 'No database'; exit 2", "");
     assert!(scan.ran.contains("-u critical"), "{}", scan.ran);
     assert!(scan.ran.contains("ended with errors"), "{}", scan.ran);
     // A path that looks like an option.

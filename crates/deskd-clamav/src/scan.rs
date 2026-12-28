@@ -64,12 +64,15 @@ pub fn scan(paths: &Paths, target: &Target) -> Result<()> {
     let result = run(paths, target, &mut log);
     println!("{line}");
     let (text, is_bad) = match result {
-        Ok((_, counts)) if counts.infected > 0 => {
-            let Counts { infected, scanned } = counts;
-            (format!("{infected} infected of {scanned} files"), true)
-        }
-        Ok((Some(0), counts)) => (format!("Clean. {} files scanned", counts.scanned), false),
-        Ok(_) => ("The scan ended with errors".into(), true),
+        Ok((code, Some(Counts { infected, scanned }))) => match (infected, code) {
+            (0, Some(0)) => (format!("Clean. {scanned} files scanned"), false),
+            (0, _) => {
+                let text = format!("Nothing found in {scanned} files. Some couldn't be read");
+                (text, false)
+            }
+            _ => (format!("{infected} infected of {scanned} files"), true),
+        },
+        Ok((_, None)) => ("The scan ended with errors".into(), true),
         Err(error) => (format!("Couldn't scan: {error:#}"), true),
     };
     println!("{text}");
@@ -80,8 +83,8 @@ pub fn scan(paths: &Paths, target: &Target) -> Result<()> {
     Ok(())
 }
 
-/// Scan, and return how clamscan ended and what it counted.
-fn run(paths: &Paths, target: &Target, log: &mut File) -> Result<(Option<i32>, Counts)> {
+/// Scan, and return how clamscan ended and what it counted, if it got that far.
+fn run(paths: &Paths, target: &Target, log: &mut File) -> Result<(Option<i32>, Option<Counts>)> {
     let mut command = Command::new("clamscan");
     command.args(["-r", "--infected"]);
     match target {
@@ -106,7 +109,7 @@ fn run(paths: &Paths, target: &Target, log: &mut File) -> Result<(Option<i32>, C
     Ok((process.wait()?.code(), Counts::of(&lines)))
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Counts {
     infected: u64,
     scanned: u64,
@@ -114,16 +117,16 @@ struct Counts {
 
 impl Counts {
     /// The last ones count: a file's name could look like an earlier one.
-    fn of(lines: &[String]) -> Self {
+    fn of(lines: &[String]) -> Option<Self> {
         let count = |name: &str| {
             let mut lines = lines.iter().rev();
             let number = lines.find_map(|line| line.strip_prefix(name))?;
             number.trim().parse().ok()
         };
-        Self {
-            infected: count("Infected files:").unwrap_or(0),
-            scanned: count("Scanned files:").unwrap_or(0),
-        }
+        Some(Self {
+            infected: count("Infected files:")?,
+            scanned: count("Scanned files:")?,
+        })
     }
 }
 
@@ -176,8 +179,8 @@ mod tests {
             infected: 2,
             scanned: 31,
         };
-        assert_eq!(Counts::of(&lines(text)), expected);
-        assert_eq!(Counts::of(&[]), Counts::default());
+        assert_eq!(Counts::of(&lines(text)), Some(expected));
+        assert_eq!(Counts::of(&[]), None);
     }
 
     #[test]
