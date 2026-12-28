@@ -32,6 +32,7 @@ deskd-power   = { workspace = true }
 deskd-system  = { workspace = true }
 deskd-ui      = { workspace = true }
 deskd-updates = { workspace = true }
+deskd-wifi    = { workspace = true }
 deskd-weather = { workspace = true }
 
 [dev-dependencies]

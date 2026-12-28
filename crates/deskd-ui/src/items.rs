@@ -356,7 +356,7 @@ impl Items {
         };
         let details = owner.details(&entry.key);
         let offers = details.iter().filter_map(|detail| match detail {
-            Detail::Row(row) => Some((row.key().to_owned(), row.text().to_owned())),
+            Detail::Row(row) => Some((row.key().to_owned(), row.text())),
             Detail::Text(_) => None,
         });
         let offers = Some(offers.collect());

@@ -24,7 +24,7 @@ enum Kind {
     Action {
         label: gtk4::Label,
         hint: gtk4::Label,
-        text: String,
+        text: RefCell<String>,
         confirm: Option<String>,
         armed: Cell<bool>,
         run: Box<dyn Fn()>,
@@ -159,7 +159,7 @@ impl Row {
         let kind = Kind::Action {
             label,
             hint,
-            text: text.to_owned(),
+            text: RefCell::new(text.to_owned()),
             confirm: confirm.map(str::to_owned),
             armed: Cell::new(false),
             run: Box::new(run),
@@ -325,10 +325,20 @@ impl Row {
     }
 
     /// What an action says it does.
-    pub fn text(&self) -> &str {
+    pub fn text(&self) -> String {
         match &self.0.kind {
-            Kind::Action { text, .. } => text,
-            _ => "",
+            Kind::Action { text, .. } => text.borrow().clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// Have an action say something else.
+    pub fn set_text(&self, new: &str) {
+        if let Kind::Action { label, text, .. } = &self.0.kind {
+            text.replace(new.to_owned());
+            if !self.is_armed() {
+                label.set_text(new);
+            }
         }
     }
 
@@ -495,7 +505,7 @@ impl Row {
             return;
         };
         armed.set(on);
-        label.set_text(confirm.as_ref().filter(|_| on).unwrap_or(text));
+        label.set_text(confirm.as_ref().filter(|_| on).unwrap_or(&text.borrow()));
         hint.set_text(&if on {
             "Y / N".to_owned()
         } else {

@@ -23,6 +23,7 @@ use deskd_ui::look::Look;
 use deskd_ui::menu::{Context, Menu};
 use deskd_updates::UpdatesMenu;
 use deskd_weather::WeatherMenu;
+use deskd_wifi::WifiMenu;
 
 fn menus() -> Vec<Registered> {
     vec![
@@ -42,6 +43,7 @@ fn menus() -> Vec<Registered> {
         registered::<PowerMenu>(),
         registered::<UsageMenu>(),
         registered::<UpdatesMenu>(),
+        registered::<WifiMenu>(),
     ]
 }
 

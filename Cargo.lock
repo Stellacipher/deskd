@@ -177,6 +177,7 @@ dependencies = [
  "deskd-ui",
  "deskd-updates",
  "deskd-weather",
+ "deskd-wifi",
  "serde_json",
  "tempfile",
 ]
@@ -376,6 +377,15 @@ dependencies = [
  "deskd-ui",
  "jiff",
  "serde_json",
+]
+
+[[package]]
+name = "deskd-wifi"
+version = "0.1.0"
+dependencies = [
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
 ]
 
 [[package]]

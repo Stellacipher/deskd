@@ -1,7 +1,7 @@
 //! A message bus of its own, with stand-in services.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -109,6 +109,55 @@ impl Bus {
             .unwrap();
         object.id.replace(Some(id));
         object
+    }
+}
+
+/// Lists objects, as services with many of them do.
+#[derive(Clone, Default)]
+pub struct Managed(Rc<RefCell<Vec<Rc<Object>>>>);
+
+impl Managed {
+    pub fn add(&self, object: &Rc<Object>) {
+        self.0.borrow_mut().push(object.clone());
+    }
+
+    /// Take away everything at a path.
+    pub fn remove(&self, path: &str) {
+        self.0.borrow_mut().retain(|object| {
+            if object.path == path {
+                object.remove();
+            }
+            object.path != path
+        });
+    }
+
+    fn answer(&self) -> Variant {
+        let mut all: BTreeMap<glib::variant::ObjectPath, HashMap<String, Properties>> =
+            BTreeMap::new();
+        for object in &*self.0.borrow() {
+            let path = object.path.clone().try_into().unwrap();
+            let properties = object.properties.borrow().clone().into_iter().collect();
+            let interfaces = all.entry(path).or_default();
+            interfaces.insert(object.interface.clone(), properties);
+        }
+        Variant::tuple_from_iter([all.to_variant()])
+    }
+}
+
+type Properties = HashMap<String, Variant>;
+
+impl Bus {
+    /// Add an object at `path` that lists others.
+    pub fn managed(&self, path: &str) -> Managed {
+        let managed = Managed::default();
+        let list = managed.clone();
+        self.object(
+            path,
+            "org.freedesktop.DBus.ObjectManager",
+            "<method name='GetManagedObjects'><arg type='a{oa{sa{sv}}}' direction='out'/></method>",
+            move |_, _| Ok(Some(list.answer())),
+        );
+        managed
     }
 }
 

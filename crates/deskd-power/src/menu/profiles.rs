@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use deskd_core::text::clean;
+use deskd_ui::dbus::reason;
 use deskd_ui::gio::{self, prelude::*};
 use deskd_ui::glib;
 
@@ -66,12 +66,6 @@ impl Profiles {
             done(set.await.map(|_| ()).map_err(|error| reason(&error)));
         });
     }
-}
-
-/// An error's text, without the names in front.
-fn reason(error: &glib::Error) -> String {
-    let text = error.message();
-    clean(text.rsplit(": ").next().unwrap_or(text))
 }
 
 /// Ask whether this computer can hibernate. It can't without swap space, for example.
