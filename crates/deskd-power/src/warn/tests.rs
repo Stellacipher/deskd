@@ -165,6 +165,22 @@ fn a_failed_suspend_is_tried_again() {
 }
 
 #[test]
+fn a_warning_that_nobody_saw_is_tried_again() {
+    let mut machine = Machine {
+        notify_works: false,
+        ..Machine::new()
+    };
+    machine.set("Discharging", "9");
+    for _ in 0..2 {
+        assert!(machine.try_check().is_err());
+        assert_eq!(machine.calls.take().len(), 1);
+    }
+    machine.notify_works = true;
+    assert_eq!(machine.at(9).len(), 1);
+    assert!(machine.at(9).is_empty());
+}
+
+#[test]
 fn it_suspends_even_if_nothing_else_works() {
     let machine = Machine {
         notify_works: false,

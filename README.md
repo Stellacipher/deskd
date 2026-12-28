@@ -13,7 +13,7 @@ deskd toggle control
 
 This builds deskd into `~/.cargo/bin`, installs its systemd unit, takes over old settings and
 starts it. Run it again to update. Rust has to be there already, from rustup. The dotfiles'
-`bootstrap.sh` runs it too, and enables the timers for the battery and updates.
+`bootstrap.sh` runs it too, and enables the units for the battery log and updates.
 
 The daemon takes over the old scripts' settings when it starts; `deskd import` does the
 same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
@@ -44,7 +44,8 @@ same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf`
 | `deskd wallpaper repair` | before hyprpaper starts |
 | `deskd media raise`, `deskd notifications` | clicks in the bar |
 | `deskd lock weather\|now-playing` | hyprlock |
-| `deskd run battery-log`, `deskd run battery-warn [--dry-run]` | systemd timers, every minute |
+| `deskd run battery-log` | a systemd timer, every minute |
+| `deskd run battery-warn [--dry-run]` | trying the check for a low battery, which the daemon does every minute |
 | `deskd run update-notify` | a systemd unit, after automatic updates |
 | `deskd battery-report [DAYS]` | which programs used the battery |
 | `deskd config check`, `deskd import` | settings |
@@ -52,6 +53,10 @@ same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf`
 They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `swaync-client`, `wpctl`, `pactl`,
 `brightnessctl`, `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need
 `alacritty`, `dnf5`, `flatpak`, `ncdu`, `clamscan` or a power profile service.
+
+The daemon warns when the battery is down to 20, 15, 10 and 5%, and suspends at 2%.
+Notifications go to whichever program shows them on the desktop. Only the bell in the bar and
+the notification panel need swaync.
 
 The logs of updates and virus scans, in `~/.cache/updates` and `~/.cache/clamav`, are deleted
 after 30 days.

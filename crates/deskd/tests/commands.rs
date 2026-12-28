@@ -1,5 +1,6 @@
 //! Runs the program in a temporary home.
 
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::process::{Child, Command, Output};
@@ -86,26 +87,38 @@ fn opening_without_a_session_says_so() {
 /// The daemon, in the headless Weston of scripts/test-headless.sh.
 struct Daemon {
     process: Child,
-    _home: Home,
+    home: Home,
 }
 
 impl Daemon {
     fn start() -> Self {
         let home = Home::new();
         home.write(".config/waybar/colors.css", "@define-color base #000;\n");
+        // A battery and programs of its own: this must not act on the real computer.
+        home.write("root/sys/class/power_supply/BAT0/status", "Discharging\n");
+        home.write("root/sys/class/power_supply/BAT0/capacity", "15\n");
+        for name in ["notify-send", "systemctl"] {
+            let script = "#!/bin/sh\necho \"${0##*/} $*\" >>\"$HOME/log\"\n";
+            home.write(&format!("bin/{name}"), script);
+            let program = home.0.path().join("bin").join(name);
+            fs::set_permissions(program, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         // One left behind by a crash must not be in the way.
         let socket = Path::new(&env::var_os("XDG_RUNTIME_DIR").unwrap()).join("deskd.sock");
         drop(UnixListener::bind(&socket).unwrap());
+        let path = format!("{}:/usr/bin", home.0.path().join("bin").display());
         let daemon = Command::new(env!("CARGO_BIN_EXE_deskd"))
             .arg("daemon")
             .env("HOME", home.0.path())
+            .env("DESKD_ROOT", home.0.path().join("root"))
+            .env("PATH", path)
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_STATE_HOME")
             .spawn()
             .unwrap();
         let daemon = Self {
             process: daemon,
-            _home: home,
+            home,
         };
         let start = Instant::now();
         while UnixStream::connect(&socket).is_err() {
@@ -137,6 +150,16 @@ impl Drop for Daemon {
 #[ignore = "needs a display: scripts/test-headless.sh"]
 fn the_daemon_answers_the_command() {
     let daemon = Daemon::start();
+    // It also watches the battery.
+    let start = Instant::now();
+    let log = daemon.home.0.path().join("log");
+    while !fs::read_to_string(&log).is_ok_and(|log| log.ends_with('\n')) {
+        assert!(start.elapsed() < Duration::from_secs(5), "no warning");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let log = daemon.home.read("log");
+    assert!(log.starts_with("notify-send -a battery -u normal"), "{log}");
+    assert!(log.contains("15% remaining") && !log.contains("systemctl"));
     for command in ["toggle", "open"] {
         let output = daemon.ask(&[command, "pointer"]);
         assert!(output.status.success(), "{}", stderr(&output));

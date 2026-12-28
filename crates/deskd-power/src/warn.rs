@@ -16,7 +16,25 @@ const SUSPEND: u32 = 2;
 /// The time to plug in after the last warning.
 const GRACE: Duration = Duration::from_secs(10);
 
-/// Check the battery once; run every minute by a timer. With `dry_run` it only says what
+const PERIOD: Duration = Duration::from_secs(60);
+
+/// Check the battery every minute, as long as there is one. This needs a thread of its own,
+/// so that a menu that hangs can't stop the suspend.
+pub fn watch(paths: &Paths) {
+    let mut last = String::new();
+    loop {
+        // One can be put in later.
+        let result = battery::find(&paths.root).map_or(Ok(()), |_| run_once(paths, false));
+        let problem = result.map_or_else(|error| format!("{error:#}"), |()| String::new());
+        if problem != last && !problem.is_empty() {
+            eprintln!("battery warnings: {problem}");
+        }
+        last = problem;
+        thread::sleep(PERIOD);
+    }
+}
+
+/// Check the battery once. With `dry_run` it only says what
 /// it would do.
 pub fn run_once(paths: &Paths, dry_run: bool) -> Result<()> {
     let folder = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
@@ -117,7 +135,11 @@ fn check(root: &Path, state: &Path, actions: &dyn Actions) -> Result<()> {
         ),
     };
     // Neither a missing notification nor a full disk may stop the suspend.
-    if let Err(error) = actions.notify(urgency, title, &text) {
+    let warned = actions.notify(urgency, title, &text);
+    if level > SUSPEND {
+        // Not noted if it fails, such as before the notifications have started.
+        warned.context("couldn't warn")?;
+    } else if let Err(error) = warned {
         eprintln!("deskd: couldn't warn about the battery: {error:#}");
     }
     // Before the wait, so that waking up from another suspend doesn't cause this one.

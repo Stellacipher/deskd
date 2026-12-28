@@ -48,6 +48,8 @@ pub fn run(paths: Paths) -> Result<()> {
         if let Some(hypr) = Hypr::from_env() {
             thread::spawn(move || deskd_bar::run(&hypr));
         }
+        let watched = paths.clone();
+        thread::spawn(move || deskd_power::warn::watch(&watched));
         let paths = paths.clone();
         thread::spawn(move || {
             loop {

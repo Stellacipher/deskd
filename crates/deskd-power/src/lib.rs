@@ -1,5 +1,5 @@
 //! The battery's warnings and log, the brightness keys, and the menus for power and battery
-//! usage. The low-battery check is a process of its own without GTK, so that no problem with
+//! usage. The low-battery check has a thread of its own without GTK, so that no problem with
 //! the menus can stop the suspend.
 
 mod battery;
