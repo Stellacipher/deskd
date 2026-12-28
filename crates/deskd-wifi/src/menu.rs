@@ -250,10 +250,14 @@ impl WifiMenu {
             }
             let has_device = state.device.is_some();
             let old = self.state.replace(state);
-            if has_device && old.device.is_none() && self.busy.get() == 0 {
+            let is_new = has_device && old.device.is_none();
+            if is_new && self.busy.get() == 0 {
                 self.items().say(""); // it said that there is none
             }
             self.show();
+            if is_new {
+                self.context.select("power"); // until now there was only Back
+            }
             if !self.again.get() {
                 break;
             }

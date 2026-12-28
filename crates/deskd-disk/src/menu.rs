@@ -119,6 +119,9 @@ impl DiskMenu {
         let mounts = mounts.into_iter().map(|mount| (mount, None));
         self.mounts.replace(mounts.collect());
         self.show();
+        if let Some(first) = self.items().first() {
+            self.items().select(&first); // until now there was only Back
+        }
     }
 
     /// Measure a part of a disk, file by file.

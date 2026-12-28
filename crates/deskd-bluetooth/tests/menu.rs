@@ -193,7 +193,7 @@ fn bluetooth() {
     fake.all.add(&battery);
     fake.device("/org/bluez/hci0/dev_4", "", false);
     desk.wait("the adapter", || !desk.shows("No Bluetooth adapter found"));
-    desk.go_to("Bluetooth");
+    assert!(desk.selected().starts_with("Bluetooth"));
     assert!(!desk.shows("Ears"), "it is off");
 
     // On.

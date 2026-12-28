@@ -147,7 +147,7 @@ stylesheet gets it as a class on the card.
   config.toml       which menus are on, control panel links, weather location, bar over fullscreen
   look.toml         menu position, text size, spacing, corners, opacity, animation, theme, wallpapers
   themes.toml       replaces hypr/themes/list
-  pointer.toml  displays.toml  keybinds.toml  battery.toml  updates.toml
+  pointer.toml  display.toml  keybinds.toml
   style.css         optional, loaded last, to change anything about the look
 ```
 
@@ -211,6 +211,11 @@ Until both sides are ported, Back and links cross over through D-Bus.
 **Changed after the trial:** the bar fields, keys, lock screen lines and the bar over
 fullscreen came first. Next are the battery jobs, then phase 2, then the other menus with
 Wi-Fi and Bluetooth last. GTK keeps its default renderer.
+
+**Done:** all menus are in deskd, and nothing starts the old ones anymore. The old files
+stay in `~/.config` until Jake has used the new menus on the real machine. `battery-notify.sh`
+still warns about the battery there, until its replacement has been compared with it.
+A menu's settings file has the menu's name, and only menus with settings have one.
 
 Settings are converted once, by the phase that moves them. Each phase gets its own plan.
 

@@ -223,10 +223,14 @@ impl BluetoothMenu {
             }
             let has_adapter = state.adapter.is_some();
             let old = self.state.replace(state);
-            if has_adapter && old.adapter.is_none() && self.busy.get() == 0 {
+            let is_new = has_adapter && old.adapter.is_none();
+            if is_new && self.busy.get() == 0 {
                 self.items().say(""); // it said that there is none
             }
             self.show();
+            if is_new {
+                self.context.select("power"); // until now there was only Back
+            }
             self.register();
             if !self.again.get() {
                 break;

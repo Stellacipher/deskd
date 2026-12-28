@@ -27,6 +27,7 @@ fn disk() {
     desk.write("slow", "");
     desk.open("disk");
     desk.wait("the disks", || desk.shows("8.4G of 60G, 15%   50G free"));
+    assert!(desk.selected().starts_with("/ "), "{}", desk.selected());
     assert!(desk.shows("measuring…") && desk.shows("1.1T of 1.8T, 62%   700G free"));
     desk.wait("the measuring", || !desk.read("du").trim().is_empty());
     let process = format!("/proc/{}", desk.read("du").trim());

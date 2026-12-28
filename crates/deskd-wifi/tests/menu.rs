@@ -258,6 +258,7 @@ fn wifi() {
     assert_eq!(desk.selected(), "← Back", "nothing else to do");
     fake.plug_in();
     desk.wait("the adapter", || !desk.shows("No Wi-Fi adapter found"));
+    assert!(desk.selected().starts_with("Wi-Fi"));
     desk.tap(Key::Escape);
     fake.calls();
 

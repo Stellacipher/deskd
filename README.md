@@ -1,10 +1,7 @@
 # deskd
 
-The menus and bar fields of a Hyprland desktop as one Rust program. It replaces a set
-of Python and Bash scripts step by step. So far it has the control panel, Settings,
-Appearance, Theme, Wallpaper, Mouse & trackpad, Calendar and Weather menus, the bar
-fields, the volume and brightness keys, two lock screen lines, the battery jobs and the
-bar over fullscreen windows. See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md)
+The menus, bar fields and background jobs of a Hyprland desktop as one Rust program. It
+replaces a set of Python and Bash scripts. See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md)
 and the [trial's results](docs/trial-results.md).
 
 ## Install
@@ -20,8 +17,22 @@ deskd toggle pointer
 ```
 
 The daemon takes over the old scripts' settings when it starts; `deskd import` does the
-same. `hypr/pointer.lua` has to read `~/.local/state/deskd/hypr/pointer.conf`.
+same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
+`~/.local/state/deskd/hypr`, which Hyprland's Lua configuration has to read.
 After installing a new build: `systemctl --user restart deskd`.
+
+## Menus
+
+| Name | Holds |
+|---|---|
+| `control`, `settings` | Links to the others |
+| `appearance`, `theme`, `wallpaper` | How the desktop looks |
+| `display`, `pointer`, `keybinds`, `audio` | Displays, mouse and trackpad, keys, sound |
+| `wifi`, `bluetooth` | Connections, through NetworkManager and BlueZ |
+| `power`, `usage` | Battery, power profiles, suspend and so on; what used the battery |
+| `cpu`, `memory`, `disk` | What is busy or full |
+| `updates`, `clamav` | Packages, and scans for viruses |
+| `calendar`, `weather` | Opened from the bar |
 
 ## Commands
 
@@ -35,11 +46,13 @@ After installing a new build: `systemctl --user restart deskd`.
 | `deskd media raise`, `deskd notifications` | clicks in the bar |
 | `deskd lock weather\|now-playing` | hyprlock |
 | `deskd run battery-log`, `deskd run battery-warn [--dry-run]` | systemd timers, every minute |
+| `deskd run update-notify` | a systemd unit, after automatic updates |
 | `deskd battery-report [DAYS]` | which programs used the battery |
 | `deskd config check`, `deskd import` | settings |
 
-They use `systemctl`, `playerctl`, `swaync-client`, `wpctl`, `brightnessctl`, `notify-send`, `busctl`,
-`curl` and `setpriv`.
+They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `swaync-client`, `wpctl`, `pactl`,
+`brightnessctl`, `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need
+`alacritty`, `dnf5`, `flatpak`, `ncdu`, `clamscan` or a power profile service.
 
 ## Settings
 
@@ -92,6 +105,29 @@ natural_scroll = false
 tap_to_click = false
 ```
 
+```toml
+# display.toml: by description as in `hyprctl monitors`, or by port
+["desc:Dell Inc. U2723QE"]
+mode = "preferred"    # or "2560x1440@59.95"
+position = "auto"     # or auto-left, auto-right, auto-up, auto-down
+scale = 1.0
+rotation = 0          # 90, 180 or 270
+vrr = "off"           # variable refresh rate: on, or fullscreen for only then
+mirror = ""           # the port of a display to copy
+```
+
+```toml
+# keybinds.toml: only what differs from hyprland.lua
+mod = "SUPER"         # or ALT, CTRL + ALT
+off = ["window.float"]
+[keys]
+"apps.files" = "MOD + SHIFT + J"
+[custom.1]
+keys = "MOD + G"
+name = "Notes"
+command = "gedit"
+```
+
 ## Development
 
 | Crate | Holds |
@@ -104,15 +140,21 @@ tap_to_click = false
 | `deskd-control` | Control panel and Settings |
 | `deskd-look` | Appearance, Theme and Wallpaper, and applying edits to look.toml |
 | `deskd-calendar`, `deskd-weather` | Bar field and menu |
-| `deskd-system`, `deskd-media` | Bar fields |
-| `deskd-testing` | Drives menus in tests, with stand-in programs and Hyprland |
-| `deskd-audio` | Volume keys |
-| `deskd-power` | Battery warnings and log, brightness keys |
+| `deskd-system` | CPU and Memory, and the CPU field |
+| `deskd-media` | Player and bell in the bar |
+| `deskd-audio` | Sound, and the volume keys |
+| `deskd-power` | Power and battery usage, battery warnings and log, brightness keys |
+| `deskd-display` | Displays, and the process that undoes a change |
+| `deskd-keybinds` | Keybinds |
+| `deskd-updates` | Updates, installing them, and their notifications |
+| `deskd-wifi`, `deskd-bluetooth` | A menu each, on `deskd_ui::dbus` |
+| `deskd-disk`, `deskd-clamav` | A menu each; the scans |
+| `deskd-testing` | Drives menus in tests, with stand-in programs, Hyprland and D-Bus services |
 
 - `cargo test --workspace`, and `scripts/test-headless.sh` for the tests that need a
   display (needs `weston`).
 - `cargo clippy --workspace --all-targets -- -D warnings`
-- `scripts/measure.py` compares with the Python popups.
+- `scripts/measure.py` compares with the Python popups, while those still exist.
 
 To add a menu: write a crate with a type that implements `deskd_ui::menu::Menu`, and
 name it in `crates/deskd/src/menus/registry.rs`.
