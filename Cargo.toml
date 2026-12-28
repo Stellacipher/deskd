@@ -42,3 +42,8 @@ serde_json = "1"
 tempfile   = "3"
 toml       = "1"
 toml_edit  = "0.25"
+
+[profile.release]
+# Otherwise the daemon would go on without the thread that failed, with a menu that waits
+# forever or a bar that stays hidden. systemd starts it again.
+panic = "abort"

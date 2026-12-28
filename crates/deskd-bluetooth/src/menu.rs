@@ -29,6 +29,8 @@ pub struct BluetoothMenu {
     again: Cell<bool>,
     /// How many things are being done, which go on if the menu is closed.
     busy: Cell<u32>,
+    /// Whether BlueZ still has to answer the call to scan.
+    starting: Cell<bool>,
     refreshes: RefCell<Option<Timer>>,
     /// Ends the scan that is running.
     scan: RefCell<Option<Timer>>,
@@ -76,6 +78,7 @@ impl Menu for BluetoothMenu {
                 reading: Cell::default(),
                 again: Cell::default(),
                 busy: Cell::default(),
+                starting: Cell::default(),
                 refreshes: RefCell::default(),
                 scan: RefCell::default(),
                 agent: RefCell::default(),
@@ -411,9 +414,14 @@ impl BluetoothMenu {
             }
         })));
         self.show_scan();
+        self.starting.set(true);
         glib::spawn_future_local(async move {
             let started = adapter.scan().await;
             let Some(menu) = failed.upgrade() else { return };
+            menu.starting.set(false);
+            if started.is_ok() && menu.scan.borrow().is_none() {
+                let _ = adapter.stop_scan().await; // it was to stop meanwhile
+            }
             if let Err(error) = started {
                 menu.scan.take();
                 menu.show_scan();
@@ -430,7 +438,8 @@ impl BluetoothMenu {
             return;
         };
         self.show_scan();
-        if let Some(adapter) = self.adapter() {
+        // BlueZ refuses to stop while it starts, so that waits for `scan`.
+        if let Some(adapter) = self.adapter().filter(|_| !self.starting.get()) {
             glib::spawn_future_local(async move {
                 let _ = adapter.stop_scan().await;
             });

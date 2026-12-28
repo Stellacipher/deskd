@@ -261,11 +261,14 @@ fn the_bell_turns_red_until_the_panel_opens() {
 }
 
 #[test]
-fn the_cpu_field_has_usage_and_temperature() {
+fn the_cpu_field_has_usage_and_any_temperature() {
     let cpu = Home::new().field("cpu").next();
     let text = cpu["text"].as_str().unwrap();
-    assert!(text.contains("% ") && text.contains("°C "), "{text}");
-    assert!(cpu["tooltip"].as_str().unwrap().starts_with("CPU usage: "));
+    let tooltip = cpu["tooltip"].as_str().unwrap();
+    assert!(text.contains("% "), "{text}");
+    assert!(tooltip.starts_with("CPU usage: "), "{tooltip}");
+    // Not every computer that runs this has a sensor.
+    assert_eq!(text.contains("°C "), tooltip.contains("CPU temp: "));
 }
 
 #[test]

@@ -109,7 +109,7 @@ fn take(
     };
     let line = serde_json::to_string(&entry)? + "\n";
     fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
-    let file = folder.join(now.strftime("%Y-%m.jsonl").to_string());
+    let file = folder.join(now.strftime(super::MONTH).to_string());
     File::options()
         .create(true)
         .append(true)

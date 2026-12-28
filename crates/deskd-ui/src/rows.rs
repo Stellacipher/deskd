@@ -480,6 +480,13 @@ impl Row {
         }
     }
 
+    /// Put the cursor behind the text, which taking the focus selects.
+    pub(crate) fn go_on_typing(&self) {
+        if let Kind::Entry { entry, .. } = &self.0.kind {
+            entry.set_position(-1);
+        }
+    }
+
     /// Take back a first press or typing that wasn't finished.
     pub(crate) fn reset(&self) {
         if self.is_armed() {

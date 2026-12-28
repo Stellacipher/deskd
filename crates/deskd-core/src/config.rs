@@ -215,21 +215,26 @@ fn has_table<'a>(table: &dyn TableLike, mut names: impl Iterator<Item = &'a str>
 
 /// Replace a file in one step, so that nobody reads half of it. It keeps its permissions.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    static COUNT: AtomicU32 = AtomicU32::new(0);
     let path = behind_links(path)?;
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    // A name of its own, as deskd's programs can write the same file at once.
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    let mut part = path.clone().into_os_string();
-    part.push(format!(".{}-{count}.tmp", std::process::id()));
-    let part = PathBuf::from(part);
+    let part = part_of(&path);
     let written = write_like(&path, &part, text).and_then(|()| fs::rename(&part, &path));
     if written.is_err() {
         let _ = fs::remove_file(&part);
     }
     written
+}
+
+/// Where to prepare what replaces a file. The name is new each time, as several of deskd's
+/// programs can write the same file at once.
+pub fn part_of(path: &Path) -> PathBuf {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let mut part = path.to_owned().into_os_string();
+    part.push(format!(".{}-{count}.tmp", std::process::id()));
+    part.into()
 }
 
 /// Write a new file with the permissions of another, if that exists.

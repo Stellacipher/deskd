@@ -66,3 +66,14 @@ fn no_log_is_not_a_mistake() {
         "No discharging samples in the last 7 day(s).\n"
     );
 }
+
+#[test]
+fn months_before_the_period_are_not_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let line = |day: &str| format!("{{\"ts\": \"{day}T12:00:00\", \"watts\": 6.0}}\n");
+    fs::create_dir(folder.path().join("2026-10.jsonl")).unwrap(); // can't be read
+    fs::write(folder.path().join("2026-11.jsonl"), line("2026-11-30")).unwrap();
+    fs::write(folder.path().join("2026-12.jsonl"), line("2026-12-27")).unwrap();
+    assert_eq!(read(folder.path(), 30, NOW).unwrap().samples, 2);
+    assert_eq!(read(folder.path(), 7, NOW).unwrap().samples, 1);
+}

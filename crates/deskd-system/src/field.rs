@@ -22,19 +22,26 @@ pub fn run_cpu() -> Result<()> {
         thread::sleep(INTERVAL);
         let now = stats::cpu_times(root)?;
         let usage = stats::usage(before[0], now[0]).round() as u64;
-        let degrees = sensor.as_ref().and_then(Sensor::degrees).unwrap_or(0);
+        let degrees = sensor.as_ref().and_then(Sensor::degrees);
         printer.print(&field(usage, degrees))?;
         before = now;
     }
 }
 
-fn field(usage: u64, degrees: u64) -> Field {
+/// The temperature is only there on computers with a sensor that deskd knows.
+fn field(usage: u64, degrees: Option<u64>) -> Field {
     let level =
         |value: u64, limits: [u64; 4]| limits.iter().filter(|limit| value >= **limit).count();
-    let level = level(usage, [35, 50, 75, 90]).max(level(degrees, [60, 70, 80, 90]));
+    let level = level(usage, [35, 50, 75, 90]).max(level(degrees.unwrap_or(0), [60, 70, 80, 90]));
     Field {
-        text: format!("{usage}% {degrees}°C {ICON}"),
-        tooltip: Some(format!("CPU usage: {usage}%\nCPU temp: {degrees}°C")),
+        text: match degrees {
+            Some(degrees) => format!("{usage}% {degrees}°C {ICON}"),
+            None => format!("{usage}% {ICON}"),
+        },
+        tooltip: Some(match degrees {
+            Some(degrees) => format!("CPU usage: {usage}%\nCPU temp: {degrees}°C"),
+            None => format!("CPU usage: {usage}%"),
+        }),
         class: vec![["normal", "mild", "warm", "hot", "critical"][level]],
     }
 }
@@ -54,7 +61,18 @@ mod tests {
             (90, 0, "critical"),
             (0, 95, "critical"),
         ] {
-            assert_eq!(field(usage, degrees).class, [class], "{usage}% {degrees}°C");
+            assert_eq!(
+                field(usage, Some(degrees)).class,
+                [class],
+                "{usage}% {degrees}°C"
+            );
         }
+    }
+
+    #[test]
+    fn no_temperature_without_a_sensor() {
+        let field = field(7, None);
+        assert_eq!(field.text, format!("7% {ICON}"));
+        assert_eq!(field.tooltip.as_deref(), Some("CPU usage: 7%"));
     }
 }

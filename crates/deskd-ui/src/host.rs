@@ -20,7 +20,7 @@ use crate::look::Look;
 use crate::menu::{Arrow, Card, Context, HOME, Menu, Press};
 use crate::rows::{Row, Used};
 use crate::style::Style;
-use crate::window::{MenuWindow, screen};
+use crate::window::{MenuWindow, first_screen};
 
 const OTHER_SHORTCUTS: ModifierType = ModifierType::CONTROL_MASK
     .union(ModifierType::ALT_MASK)
@@ -194,7 +194,7 @@ impl Host {
         menu.build(&card);
         self.style.add(M::CSS);
         self.style.refresh(&look);
-        window.resize(&look);
+        window.resize(&look, self.screen().0);
         menu.fit(&look);
         self.connect(&window);
         window.prepare();
@@ -281,8 +281,9 @@ impl Host {
     /// Use another look, also for the menu that is open.
     pub fn set_look(&self, look: Look) {
         self.style.refresh(&look);
+        let width = self.screen().0;
         for menu in &*self.menus.borrow() {
-            menu.window.resize(&look);
+            menu.window.resize(&look, width);
             menu.menu.fit(&look);
         }
         for follower in &*self.look_followers.borrow() {
@@ -306,8 +307,16 @@ impl Host {
         if let Some(open) = self.entry() {
             let look = self.look();
             open.menu.fit(&look);
-            open.card.fit(&look, screen().1 - self.bar_height());
+            open.card.fit(&look, self.screen().1 - self.bar_height());
         }
+    }
+
+    /// The size of the screen that menus open on.
+    fn screen(&self) -> (i32, i32) {
+        let hypr = self.context.hypr.as_ref();
+        let screens = hypr.and_then(|hypr| hypr.screens().ok());
+        let focused = screens.into_iter().flatten().find(|screen| screen.focused);
+        focused.map_or_else(first_screen, |screen| (screen.width, screen.height))
     }
 
     fn bar_height(&self) -> i32 {
@@ -434,6 +443,7 @@ impl Host {
         close_rofi();
         self.style.refresh(&self.look.borrow());
         menu.card.set_status("");
+        menu.window.resize(&self.look.borrow(), self.screen().0);
         self.current.replace(Some(menu.clone()));
         self.set_search(&menu, "");
         menu.menu.opened();
@@ -545,6 +555,15 @@ impl Host {
         }
     }
 
+    /// Take the keys away from an entry that isn't selected any more, or give them back.
+    fn move_focus(&self, menu: &Entry, to: &Row) {
+        let focus = GtkWindowExt::focus(&menu.window.window);
+        if to.takes_text() || focus.is_some_and(|focus| focus.is::<gtk4::Text>()) {
+            self.focus_selected();
+            to.go_on_typing();
+        }
+    }
+
     fn set_search(&self, menu: &Entry, text: &str) {
         if menu.card.searching().is_some() {
             menu.card.set_search(text);
@@ -602,6 +621,7 @@ impl Host {
             return;
         }
         self.select(&menu, row.key());
+        self.move_focus(&menu, row);
         menu.menu.moved_to(row);
         if !row.has_buttons() {
             self.activate(&menu, row);
@@ -661,6 +681,7 @@ impl Host {
                 let by = if key == Key::Up { rows.len() - 1 } else { 1 };
                 let to = &rows[(at + by) % rows.len()];
                 self.select_key(to.key());
+                self.move_focus(&menu, to);
                 menu.menu.moved_to(to);
             }
             Key::Return | Key::KP_Enter => {

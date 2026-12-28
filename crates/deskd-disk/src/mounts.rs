@@ -14,7 +14,7 @@ pub struct Mount {
     pub is_part: bool,
 }
 
-pub const DF: [&str; 11] = [
+pub const DF: [&str; 13] = [
     "df",
     "-h",
     "--output=fstype,size,used,avail,pcent,target",
@@ -26,6 +26,8 @@ pub const DF: [&str; 11] = [
     "squashfs",
     "-x",
     "overlay",
+    "-x",
+    "efivarfs",
 ];
 
 /// From what DF prints, sorted by path.

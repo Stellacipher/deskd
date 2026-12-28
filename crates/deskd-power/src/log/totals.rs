@@ -12,6 +12,7 @@ use jiff::civil::DateTime;
 use jiff::{ToSpan, ZonedDateTime};
 use serde::Deserialize;
 
+use super::MONTH;
 use super::sample::CPU_MIN;
 
 /// The time between two samples, in seconds.
@@ -77,10 +78,13 @@ pub fn print(paths: &Paths, days: u32) -> Result<()> {
 
 fn read(folder: &Path, days: u32, now: DateTime) -> Result<Totals> {
     let start = now.saturating_sub(i64::from(days).days());
+    let first = start.strftime(MONTH).to_string();
     let mut totals = Totals::default();
     let mut watts_sum = 0.0;
     let mut previous: Option<DateTime> = None;
-    for file in files(folder).with_context(|| folder.display().to_string())? {
+    let files = files(folder).with_context(|| folder.display().to_string())?;
+    let is_early = |file: &PathBuf| file.file_name().is_some_and(|name| name < first.as_str());
+    for file in files.into_iter().filter(|file| !is_early(file)) {
         let text = fs::read(&file).with_context(|| file.display().to_string())?;
         for line in String::from_utf8_lossy(&text).lines() {
             let Ok(entry) = serde_json::from_str::<Entry>(line) else {

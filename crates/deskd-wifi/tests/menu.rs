@@ -195,7 +195,13 @@ impl Fake {
                     assert!(settings["connection"].contains_key("id"), "nothing is lost");
                     let band = settings["802-11-wireless"].get("band");
                     let band = band.and_then(|band| band.get::<String>());
-                    fake.calls.borrow_mut().push(format!("band {band:?}"));
+                    let security = settings.get("802-11-wireless-security");
+                    let password = security.and_then(|all| all.get("psk")?.get::<String>());
+                    let call = match password {
+                        Some(password) => format!("password {password} band {band:?}"),
+                        None => format!("band {band:?}"),
+                    };
+                    fake.calls.borrow_mut().push(call);
                     fake.saved.borrow_mut().insert(me.clone(), settings);
                     None
                 }
@@ -391,6 +397,53 @@ fn wifi() {
     desk.enter();
     desk.wait("the end", || desk.shows("Home now uses 2.4 GHz"));
     fake.calls();
+
+    // Its password changed. The rest of the profile stays.
+    fake.ends.set(4);
+    desk.go_to("Home");
+    desk.enter();
+    desk.wait("the new mark", || desk.shows("✓ 2.4 GHz"));
+    desk.go_to("Disconnect");
+    desk.enter();
+    desk.wait("the end", || desk.shows("Disconnected from Home"));
+    desk.go_to("Home");
+    desk.enter();
+    desk.go_to("Connect");
+    desk.enter();
+    desk.wait("the failure", || {
+        desk.shows("Couldn't connect to Home. Has its password changed?")
+    });
+    fake.calls();
+    desk.go_to("Home");
+    desk.enter();
+    desk.go_to("Change password");
+    desk.enter();
+    desk.wait("the question", || {
+        desk.selected().contains("Password for Home")
+    });
+    desk.fill_in("short");
+    desk.enter();
+    assert!(desk.shows("8 to 63 characters"));
+    let set = |password: &str| {
+        [
+            format!("password {password} band Some(\"bg\")"),
+            activate.clone(),
+        ]
+    };
+    desk.fill_in("still wrong");
+    desk.enter();
+    desk.wait("the failure", || {
+        desk.shows("Couldn't connect to Home. Is the password right?")
+    });
+    assert_eq!(fake.calls(), set("still wrong"));
+    desk.wait("the question again", || {
+        desk.selected().contains("Password for Home")
+    });
+    fake.ends.set(2);
+    desk.fill_in("new password");
+    desk.enter();
+    desk.wait("the end", || desk.shows("Connected to Home"));
+    assert_eq!(fake.calls(), set("new password"));
 
     // Disconnect, and forget all its profiles.
     desk.go_to("Home");

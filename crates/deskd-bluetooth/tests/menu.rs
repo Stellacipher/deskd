@@ -25,6 +25,9 @@ struct Fake {
     /// The call to pair, which stays open during the questions.
     pairing: Rc<RefCell<Option<gio::DBusMethodInvocation>>>,
     has_agent: Rc<Cell<bool>>,
+    /// A call to scan that isn't answered yet, if it is to wait.
+    is_slow: Rc<Cell<bool>>,
+    starting: Rc<RefCell<Option<gio::DBusMethodInvocation>>>,
 }
 
 impl Fake {
@@ -36,6 +39,8 @@ impl Fake {
             calls: Rc::default(),
             pairing: Rc::default(),
             has_agent: Rc::default(),
+            is_slow: Rc::default(),
+            starting: Rc::default(),
         }
     }
 
@@ -64,15 +69,25 @@ impl Fake {
             <property name='Discoverable' type='b' access='readwrite'/>
             <method name='StartDiscovery'/><method name='StopDiscovery'/>
             <method name='RemoveDevice'><arg type='o' direction='in'/></method>";
-        let answer = move |name: &str, arguments: &Variant| {
+        let (is_slow, starting) = (self.is_slow.clone(), self.starting.clone());
+        let answer = move |name: &str, arguments: &Variant, call: gio::DBusMethodInvocation| {
             calls.borrow_mut().push(name.to_owned());
-            if name == "RemoveDevice" {
-                all.remove(arguments.child_value(0).str().unwrap());
+            match name {
+                "RemoveDevice" => all.remove(arguments.child_value(0).str().unwrap()),
+                "StartDiscovery" if is_slow.get() => {
+                    starting.replace(Some(call));
+                    return;
+                }
+                "StopDiscovery" if starting.borrow().is_some() => {
+                    call.return_dbus_error("org.bluez.Error.InProgress", "");
+                    return;
+                }
+                _ => {}
             }
-            Ok(None)
+            call.return_value(None);
         };
         let interface = "org.bluez.Adapter1";
-        let adapter = self.bus.object(ADAPTER, interface, members, answer);
+        let adapter = self.bus.object_with(ADAPTER, interface, members, answer);
         adapter.set("Powered", false);
         adapter.set("Discoverable", false);
         self.all.add(&adapter);
@@ -221,6 +236,22 @@ fn bluetooth() {
     desk.tap(Key::Escape);
     desk.wait("its end", || fake.calls.borrow().len() == 2);
     assert_eq!(fake.calls(), ["StartDiscovery", "StopDiscovery"]);
+    desk.wait("the agent's end", || !fake.has_agent.get());
+
+    // Even if BlueZ hasn't started it yet. It refuses to stop then.
+    fake.is_slow.set(true);
+    desk.open("bluetooth");
+    desk.wait("the devices", || desk.shows("Phone"));
+    desk.go_to("Scan for devices");
+    desk.enter();
+    desk.wait("the scan", || fake.starting.borrow().is_some());
+    desk.tap(Key::Escape);
+    desk.idle(Duration::from_millis(100));
+    fake.calls();
+    fake.is_slow.set(false);
+    fake.starting.take().unwrap().return_value(None);
+    desk.wait("its end", || !fake.calls.borrow().is_empty());
+    assert_eq!(fake.calls(), ["StopDiscovery"]);
     desk.wait("the agent's end", || !fake.has_agent.get());
 
     let use_row = |device: &str, row: &str| {

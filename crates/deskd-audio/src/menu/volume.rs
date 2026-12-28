@@ -131,7 +131,8 @@ impl VolumeRow {
 
     fn set_volume(&self, percent: i32) {
         self.change(true, |entry| {
-            entry.volume = percent.clamp(0, 100).cast_unsigned();
+            // Other programs can go above 100%. That may stay, but not get louder here.
+            entry.volume = percent.max(0).cast_unsigned().min(entry.volume.max(100));
             entry.volume_command()
         });
     }

@@ -189,6 +189,10 @@ impl Owner for WifiMenu {
                 rows.push(row(&id, &format!("{mark} {text}"), None, act));
             }
         }
+        if network.security == Security::Password {
+            let act = |menu: &Self, network| menu.ask_password(network, Self::change_password);
+            rows.push(row("change-password", "Change password", None, act));
+        }
         let question = "Forget this network and its password?";
         rows.push(row("forget", "Forget", Some(question), Self::forget));
         rows
@@ -437,6 +441,8 @@ impl WifiMenu {
             self.run(&format!("Connecting to {name}…"), async move |menu| {
                 if menu.manager.activate(&path, &device).await {
                     format!("Connected to {name}")
+                } else if network.security == Security::Password {
+                    format!("Couldn't connect to {name}. Has its password changed?")
                 } else {
                     format!("Couldn't connect to {name}")
                 }
@@ -444,7 +450,7 @@ impl WifiMenu {
             return;
         }
         match network.security {
-            Security::Password => self.ask_password(network),
+            Security::Password => self.ask_password(network, Self::join_with),
             Security::Open => self.join(network, None),
             Security::Enterprise => {
                 self.items().say("Needs a user name; add it with nmcli");
@@ -455,18 +461,50 @@ impl WifiMenu {
         }
     }
 
-    fn ask_password(&self, network: Network) {
+    /// Ask for a network's password, and use it.
+    fn ask_password(&self, network: Network, act: fn(&Self, Network, String)) {
         let (menu, key) = (self.this.clone(), key_of(&network.ssid));
         let hint = format!("Password for {}", name_of(&network.ssid));
         let entry = Row::entry(&format!("{key}/password"), &hint, "", true, move |text| {
             let Some(menu) = menu.upgrade() else { return };
             if is_password(text) {
-                menu.join(network.clone(), Some(text.to_owned()));
+                act(&menu, network.clone(), text.to_owned());
             } else {
                 menu.items().say("The password needs 8 to 63 characters");
             }
         });
         self.items().ask(&key, vec![entry.into()], true);
+    }
+
+    fn ask_again(&self, network: Network, act: fn(&Self, Network, String)) {
+        if self.is_open() && !self.items().is_asking() {
+            self.ask_password(network, act);
+        }
+    }
+
+    /// Give a saved network another password, and connect.
+    fn change_password(&self, network: Network, password: String) {
+        let profile = self.state.borrow().profiles_of(&network.ssid);
+        let (Some(profile), Some(device)) = (profile.into_iter().next(), self.device()) else {
+            return;
+        };
+        let name = name_of(&network.ssid);
+        self.run(&format!("Connecting to {name}…"), async move |menu| {
+            let manager = &menu.manager;
+            if let Err(error) = manager.set_password(&profile.path, &password).await {
+                let reason = reason(&error);
+                return format!("Couldn't change the password of {name}: {reason}");
+            }
+            if manager.activate(&profile.path, &device).await {
+                return format!("Connected to {name}");
+            }
+            menu.ask_again(network, Self::change_password);
+            format!("Couldn't connect to {name}. Is the password right?")
+        });
+    }
+
+    fn join_with(&self, network: Network, password: String) {
+        self.join(network, Some(password));
     }
 
     fn join(&self, network: Network, password: Option<String>) {
@@ -481,9 +519,7 @@ impl WifiMenu {
             match joined {
                 Ok(true) => format!("Connected to {name}"),
                 Ok(false) if password.is_some() => {
-                    if menu.is_open() && !menu.items().is_asking() {
-                        menu.ask_password(network);
-                    }
+                    menu.ask_again(network, Self::join_with);
                     format!("{failed}. Is the password right?")
                 }
                 Ok(false) => failed,

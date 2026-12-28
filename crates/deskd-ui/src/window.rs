@@ -74,9 +74,8 @@ impl MenuWindow {
         }
     }
 
-    /// Fit the parts sized in code to the look.
-    pub fn resize(&self, look: &Look) {
-        let screen = screen().0;
+    /// Fit the parts sized in code to the look and the screen's width.
+    pub fn resize(&self, look: &Look, screen: i32) {
         let width = match self.part {
             Some(part) => (f64::from(screen) * part) as i32,
             None => look.px(self.width.into()).min(screen - 2 * SIDE_GAP),
@@ -129,8 +128,8 @@ impl MenuWindow {
     }
 }
 
-/// The size of the screen.
-pub fn screen() -> (i32, i32) {
+/// The size of the first screen, for when Hyprland doesn't tell which one has the focus.
+pub fn first_screen() -> (i32, i32) {
     gdk::Display::default()
         .and_then(|display| display.monitors().item(0).and_downcast::<gdk::Monitor>())
         .map_or((1280, 800), |monitor| {

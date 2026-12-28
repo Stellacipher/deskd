@@ -13,7 +13,7 @@ fn volume(percent: u32) -> Value {
 fn listing(volumes: [u32; 2], streams: &[(u32, &str)]) -> String {
     let device = |name: &str, label: &str, percent| json!({"name": name, "description": label, "mute": false, "volume": volume(percent)});
     let streams = streams.iter().map(|(index, name)| {
-        json!({"index": index, "mute": false, "volume": volume(50),
+        json!({"index": index, "mute": false, "volume": volume(if *index == 9 { 150 } else { 50 }),
                "properties": {"application.name": name}})
     });
     json!({
@@ -112,6 +112,13 @@ fn sound() {
     assert_eq!(scale("mpv"), slider);
     slider.emit_by_name::<bool>("change-value", &[&gtk::ScrollType::Jump, &12.4]);
     assert_eq!(changes(1), ["set-sink-input-volume 8 12%"]);
+
+    // One that is louder than 100% gets quieter in steps too, but not louder.
+    desk.go_to("150%");
+    desk.tap(Key::Right);
+    assert_eq!(changes(1), ["set-sink-input-volume 9 150%"]);
+    desk.tap(Key::Left);
+    assert_eq!(changes(1), ["set-sink-input-volume 9 145%"]);
 
     // Another output takes along what plays.
     desk.go_to("Headphones");

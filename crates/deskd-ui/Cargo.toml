@@ -13,5 +13,6 @@ serde            = { workspace = true }
 
 [dev-dependencies]
 deskd-testing = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 toml     = { workspace = true }

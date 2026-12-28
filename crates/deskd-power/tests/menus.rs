@@ -46,7 +46,7 @@ fn power() {
         .collect();
     // One older than a week.
     let log = entry(20, "old") + &entries;
-    desk.write(".local/state/battery-log/2020-01.jsonl", log);
+    desk.write(".local/state/battery-log/2099-01.jsonl", log);
     desk.add::<PowerMenu>();
     desk.add::<UsageMenu>();
 

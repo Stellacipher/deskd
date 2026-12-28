@@ -24,6 +24,9 @@ const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 const ADDRESSES: &str = "org.freedesktop.NetworkManager.IP4Config";
 const PROFILE: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
+/// The section of a profile with its password.
+const SECURITY: &str = "802-11-wireless-security";
+
 const WIFI: u32 = 2;
 const ACTIVATING: u32 = 1;
 const ACTIVATED: u32 = 2;
@@ -165,7 +168,7 @@ impl Manager {
         if let Some(password) = password {
             // NetworkManager fills in the rest from the access point.
             let security = HashMap::from([("psk".to_owned(), password.to_variant())]);
-            settings.insert("802-11-wireless-security".into(), security);
+            settings.insert(SECURITY.into(), security);
         }
         let arguments = [
             settings.to_variant(),
@@ -199,6 +202,15 @@ impl Manager {
         answer.map(|_| ())
     }
 
+    pub async fn set_password(&self, profile: &str, password: &str) -> Result<(), glib::Error> {
+        let mut settings = settings(profile).await?;
+        let security = settings.entry(SECURITY.into()).or_default();
+        security.insert("psk".into(), password.to_variant());
+        // Have NetworkManager save it. Another program may have kept it so far.
+        security.insert("psk-flags".into(), 0_u32.to_variant());
+        self.update(profile, settings).await
+    }
+
     /// Limit a profile to a band, or to none.
     pub async fn set_band(&self, profile: &str, band: Option<Band>) -> Result<(), glib::Error> {
         let mut settings = settings(profile).await?;
@@ -208,6 +220,10 @@ impl Manager {
             None => wireless.remove("band"),
         };
         // Its password isn't in there. NetworkManager keeps the one it has then.
+        self.update(profile, settings).await
+    }
+
+    async fn update(&self, profile: &str, settings: Settings) -> Result<(), glib::Error> {
         let arguments = (settings,).to_variant();
         let answer = SERVICE.call(profile, PROFILE, "Update", Some(&arguments), -1);
         let answer = answer.await;

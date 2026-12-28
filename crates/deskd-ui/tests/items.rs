@@ -3,12 +3,14 @@
 use std::cell::{OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
-use deskd_testing::Desk;
+use deskd_testing::{Desk, find};
 use deskd_ui::edge::Along;
 use deskd_ui::gdk::Key;
+use deskd_ui::gtk4::{self as gtk, prelude::*};
 use deskd_ui::items::{Detail, Item, Items, Owner};
 use deskd_ui::menu::{Card, Context, Menu, NoSettings};
 use deskd_ui::rows::Row;
+use serde_json::json;
 
 struct Pets {
     this: Weak<Self>,
@@ -197,10 +199,27 @@ fn items() {
     assert_eq!(log(), ["cancelled"]);
     assert!(desk.host.current().is_some());
 
+    // An entry gets the keys only while it is selected, and keeps its text.
+    menu.ask("dog", true);
+    let entry = || {
+        let is_entry = |widget: &gtk::Widget| widget.is::<gtk::Entry>();
+        let entry = find(&desk.card().unwrap(), &is_entry).unwrap();
+        entry.downcast::<gtk::Entry>().unwrap()
+    };
+    entry().set_text("To");
+    desk.tap(Key::Up);
+    assert!(!desk.tap(Key::x), "it isn't for the entry");
+    desk.tap(Key::Down);
+    let focus = entry().root().and_then(|window| window.focus());
+    assert!(focus.is_some_and(|focus| focus.is_ancestor(&entry())));
+    assert_eq!(entry().text(), "To");
+    assert_eq!(entry().selection_bounds(), None, "typing would replace it");
+    desk.tap(Key::Escape);
+    assert_eq!(log(), ["cancelled"]);
+
     // Closing the item, or opening another, is an answer as well.
     for key in [Key::Return, Key::Left] {
-        desk.go_to("BEE");
-        menu.ask("dog", false);
+        menu.ask("dog", true);
         desk.go_to("DOG");
         desk.tap(key);
         assert_eq!(log(), ["cancelled"], "{key:?}");
@@ -233,4 +252,17 @@ fn items() {
     desk.open("pets");
     assert_eq!(names(&desk), ["CAT", "DOG", "NEW"]);
     assert_eq!(desk.selected(), "• CAT pet");
+
+    // Menus fit the screen that they open on, which can be another each time.
+    let width = || desk.card().unwrap().width_request();
+    assert_eq!(width(), 504); // for its text size
+    let screen = |name: &str, width: u32, focused: bool| {
+        json!({"name": name, "focused": focused, "x": 0, "y": 0, "width": width,
+            "height": 800, "scale": 2.0, "transform": 0})
+    };
+    let monitors = json!([screen("A", 2560, false), screen("B", 800, true)]);
+    desk.compositor.answer("monitors", &monitors);
+    desk.tap(Key::Escape);
+    desk.open("pets");
+    assert!((380..400).contains(&width()), "{}", width());
 }
