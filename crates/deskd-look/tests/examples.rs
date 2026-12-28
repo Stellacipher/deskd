@@ -1,7 +1,7 @@
 //! The example hooks, in a home of their own and with stand-ins for what they call.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -102,6 +102,56 @@ fn zed_takes_odd_names() {
     home.write(ZED, "{\"theme\": \"x\"}");
     assert!(home.run("zed", &[("DESKD_EXTRA_ZED", "A & B/C|D")]));
     assert_eq!(home.read(ZED), "{\"theme\": \"A & B/C|D\"}");
+}
+
+#[test]
+fn zed_finds_the_value_wherever_it_is() {
+    let home = Home::new();
+    let nord = [("DESKD_EXTRA_ZED", "Nord")];
+    home.write(ZED, "{\n  \"theme\":\n    \"x\"\n}\n");
+    assert!(home.run("zed", &nord));
+    assert_eq!(home.read(ZED), "{\n  \"theme\":\n    \"Nord\"\n}\n");
+    // The first one is a light and dark pair, and the other is something else's.
+    let pair = "{\"theme\": {\"light\": \"a\"}, \"p\": {\"theme\": \"y\"}}";
+    home.write(ZED, pair);
+    assert!(home.run("zed", &nord));
+    assert_eq!(home.read(ZED), pair);
+}
+
+#[test]
+fn zed_writes_only_changes() {
+    let home = Home::new();
+    home.write(ZED, "{\"theme\": \"Nord\"}");
+    let number = || fs::metadata(home.path(ZED)).unwrap().ino();
+    let before = number();
+    assert!(home.run("zed", &[("DESKD_EXTRA_ZED", "Nord")]));
+    assert_eq!(number(), before, "it was replaced");
+}
+
+#[test]
+fn alacritty_writes_through_a_link() {
+    let home = Home::new();
+    home.write(".config/alacritty/nord.toml", "nord");
+    home.write("dotfiles/colors.toml", "old");
+    let real = home.path("dotfiles/colors.toml");
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&real, home.path(".config/alacritty/theme.toml")).unwrap();
+    assert!(home.run("alacritty", &[]));
+    assert_eq!(home.link(".config/alacritty/theme.toml"), real);
+    assert_eq!(home.read("dotfiles/colors.toml"), "nord");
+    let mode = fs::metadata(real).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_name_can_start_with_a_dash() {
+    let home = Home::new();
+    home.write(".config/alacritty/-n.toml", "dash");
+    home.write(".config/rofi/-n.rasi", "dash");
+    let dash = [("DESKD_THEME", "-n")];
+    assert!(home.run("alacritty", &dash) && home.run("rofi", &dash));
+    assert_eq!(home.read(".config/alacritty/theme.toml"), "dash");
+    assert_eq!(home.read(".config/rofi/theme.rasi"), "dash");
 }
 
 #[test]

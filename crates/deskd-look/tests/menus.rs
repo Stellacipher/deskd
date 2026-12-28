@@ -27,7 +27,6 @@ fn prepare(desk: &Desk) {
         "systemctl",
         "nautilus",
         "hyprctl",
-        "timeout",
     ] {
         desk.program(name, "");
     }

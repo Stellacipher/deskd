@@ -70,7 +70,12 @@ fn run_one(
     variables: &[(String, String)],
     limit: Duration,
 ) -> io::Result<Option<ExitStatus>> {
-    let mut command = Command::new(file);
+    // If deskd ends first, as with Ctrl+C, the kernel tells `timeout`, which ends the hook
+    // and what it started.
+    let mut command = Command::new("setpriv");
+    command.args(["--pdeathsig", "TERM", "--", "timeout", "--kill-after=1"]);
+    command.arg((limit + Duration::from_secs(5)).as_secs_f32().to_string());
+    command.arg(file);
     // What it prints as an error goes to the journal, or the terminal.
     command.stdin(Stdio::null()).stdout(Stdio::null());
     command.process_group(0); // to end it with what it started

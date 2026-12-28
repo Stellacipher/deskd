@@ -2,11 +2,11 @@
 
 use std::fs;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use deskd_core::config::{self, Change, TableChange};
 use deskd_core::look::{Animation, Look};
 use deskd_core::paths::Paths;
-use toml_edit::{DocumentMut, Item};
+use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 use crate::files::shorten;
 use crate::theme;
@@ -69,34 +69,69 @@ pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
 fn move_to_extra(paths: &Paths) -> Result<bool> {
     let file = theme::file(paths);
     // Reading the themes tells about a missing or broken file.
-    let Ok(document) = fs::read_to_string(&file)
+    let Ok(mut document) = fs::read_to_string(&file)
         .unwrap_or_default()
         .parse::<DocumentMut>()
     else {
         return Ok(false);
     };
-    let mut changes: Vec<TableChange> = Vec::new();
-    for (name, theme) in document.iter() {
-        let Some(theme) = theme.as_table_like() else {
+    let mut has_moved = false;
+    let mut unused: Vec<TableChange> = Vec::new();
+    for (name, theme) in document.iter_mut() {
+        let Some(theme) = theme.as_table_like_mut() else {
             continue;
         };
-        let extra = theme.get("extra").and_then(Item::as_table_like);
         for key in ["palette", "zed"] {
-            let Some(value) = theme.get(key).and_then(Item::as_value) else {
+            if theme.get(key).and_then(Item::as_value).is_none() {
                 continue;
-            };
-            if extra.is_none_or(|extra| !extra.contains_key(key)) {
-                let table = vec![name.to_owned(), "extra".to_owned()];
-                changes.push((table, key.to_owned(), Change::Set(value.clone())));
             }
-            changes.push((vec![name.to_owned()], key.to_owned(), Change::Remove));
+            let extra = theme.get("extra").and_then(Item::as_table_like);
+            // Capitals don't make another variable.
+            let is_same = |(other, _): (&str, _)| key.eq_ignore_ascii_case(other);
+            if extra.is_some_and(|extra| extra.iter().any(is_same)) {
+                unused.push((vec![name.get().to_owned()], key.to_owned(), Change::Remove));
+            } else {
+                move_key(theme, key).with_context(|| format!("{name} in themes.toml"))?;
+                has_moved = true;
+            }
         }
     }
-    if changes.is_empty() {
-        return Ok(false);
+    if has_moved {
+        config::write_atomic(&file, &document.to_string())
+            .with_context(|| file.display().to_string())?;
     }
-    config::edit_tables(&file, changes)?;
-    Ok(true)
+    if !unused.is_empty() {
+        config::edit_tables(&file, unused)?; // keeps the comments above
+        has_moved = true;
+    }
+    Ok(has_moved)
+}
+
+/// Move a key into the table `extra` next to it, with the comments above and behind it.
+fn move_key(theme: &mut dyn TableLike, key: &str) -> Result<()> {
+    let above = theme.key(key).map(|key| key.leaf_decor().clone());
+    let new = || {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        Item::Table(table)
+    };
+    let extra = theme.entry("extra").or_insert_with(new);
+    if !extra.is_table_like() {
+        bail!("extra should be a table");
+    }
+    let Some(value) = theme.remove(key) else {
+        return Ok(());
+    };
+    let extra = theme.get_mut("extra").context("extra is missing")?;
+    let is_inline = extra.is_inline_table(); // which has no room for comments
+    let extra = extra
+        .as_table_like_mut()
+        .context("extra should be a table")?;
+    extra.insert(key, value);
+    if let (true, Some(above), Some(mut key)) = (!is_inline, above, extra.key_mut(key)) {
+        *key.leaf_decor_mut() = above;
+    }
+    Ok(())
 }
 
 type Setting = (String, &'static str, Change);
@@ -241,6 +276,49 @@ mod tests {
         assert!(moved.find("[a.extra]") < moved.find("[b]"), "{moved}");
         assert!(import(&paths).unwrap().is_empty());
         assert_eq!(fs::read_to_string(&file).unwrap(), moved);
+    }
+
+    #[test]
+    fn comments_above_old_keys_move_along() {
+        let (_folder, paths) = home();
+        let file = theme::file(&paths);
+        let text = "[a]\nlabel = \"A\"\n# the mode\nmode = \"dark\"\n# the zed one\nzed = \"X\"\n";
+        config::write_atomic(&file, text).unwrap();
+        import(&paths).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "[a]\nlabel = \"A\"\n# the mode\nmode = \"dark\"\n\n\
+             [a.extra]\n# the zed one\nzed = \"X\"\n"
+        );
+    }
+
+    #[test]
+    fn capitals_do_not_make_another_key() {
+        let (_folder, paths) = home();
+        let file = theme::file(&paths);
+        let text = "[a]\nlabel = \"A\"\nmode = \"dark\"\n# old\nzed = \"X\"\n\
+                    [a.extra]\nZed = \"Y\"\n";
+        config::write_atomic(&file, text).unwrap();
+        import(&paths).unwrap();
+        let themes = theme::themes(&paths).unwrap();
+        assert_eq!(themes["a"].extra["Zed"], "Y");
+        assert_eq!(themes["a"].extra.len(), 1);
+        assert!(fs::read_to_string(&file).unwrap().contains("# old\n"));
+    }
+
+    #[test]
+    fn old_keys_move_in_every_layout() {
+        for text in [
+            "a = { label = \"A\", mode = \"dark\", zed = \"X\" }\n",
+            "[a]\nlabel = \"A\"\nmode = \"dark\"\nzed = \"X\"\nextra = { b = \"c\" }\n",
+            "a.label = \"A\"\na.mode = \"dark\"\na.zed = \"X\"\n",
+        ] {
+            let (_folder, paths) = home();
+            config::write_atomic(&theme::file(&paths), text).unwrap();
+            import(&paths).unwrap();
+            let themes = theme::themes(&paths).unwrap();
+            assert_eq!(themes["a"].extra["zed"], "X", "{text}");
+        }
     }
 
     #[test]

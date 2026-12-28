@@ -67,6 +67,8 @@ systemctl --user enable "$BATTERY.timer"
 systemctl --user restart "$BATTERY.timer" # does nothing without a battery
 
 log "Settings"
+# The old one would complain about settings that it doesn't know yet.
+systemctl --user stop "$UNIT" 2>/dev/null || true
 "$DESKD" import | sed 's/^/    /' || note "Old settings weren't taken over"
 "$DESKD" config check || note "Fix these; until then deskd uses defaults for them"
 

@@ -7,5 +7,5 @@
 set -eu
 cd "${XDG_CONFIG_HOME:-$HOME/.config}/rofi"
 colors=${DESKD_EXTRA_PALETTE:-$DESKD_THEME}.rasi
-[ -f "$colors" ] || { echo "rofi/$colors is missing" >&2; exit 1; }
-ln -sfn "$colors" theme.rasi
+[ -f "./$colors" ] || { echo "rofi/$colors is missing" >&2; exit 1; }
+ln -sfn -- "$colors" theme.rasi
