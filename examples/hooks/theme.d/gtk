@@ -1,0 +1,19 @@
+#!/bin/sh
+# GTK 3 apps, the file chooser and Nautilus, for a gtk.css that imports
+# ../waybar/colors.css. Needs gtk-3.0/settings-light.ini and settings-dark.ini, which
+# settings.ini becomes a link to. A settings.ini that isn't a link is left alone.
+set -eu
+folder=${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0
+file=$folder/settings.ini
+if [ -f "$folder/settings-$DESKD_MODE.ini" ] && { [ -L "$file" ] || [ ! -e "$file" ]; }; then
+    ln -sfn "settings-$DESKD_MODE.ini" "$file"
+fi
+# More than 5 restarts in 10 seconds would leave the file chooser stopped, so forget the
+# earlier ones.
+portal=xdg-desktop-portal-gtk.service
+systemctl --user reset-failed "$portal" || true
+systemctl --user restart "$portal" || true
+# Nautilus reads the colors when it starts.
+if pgrep -x nautilus >/dev/null; then
+    nautilus -q || true
+fi

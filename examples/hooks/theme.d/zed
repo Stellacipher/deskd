@@ -1,0 +1,12 @@
+#!/bin/sh
+# Zed's theme. Give each theme in themes.toml the name that Zed has for it:
+#   [nord.extra]
+#   zed = "Nord Dark"
+# A light and a dark theme that follow the system are left alone.
+set -eu
+file=${XDG_CONFIG_HOME:-$HOME/.config}/zed/settings.json
+[ -n "${DESKD_EXTRA_ZED:-}" ] && [ -f "$file" ] || exit 0
+name=$(printf '%s' "$DESKD_EXTRA_ZED" | sed 's/[\\&|]/\\&/g')
+# Only the first "theme", so that the rest of the settings and their comments stay.
+sed -i --follow-symlinks \
+    "0,/\"theme\"/s|\(\"theme\"[[:space:]]*:[[:space:]]*\)\"[^\"]*\"|\1\"$name\"|" "$file"

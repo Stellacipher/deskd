@@ -1,0 +1,17 @@
+#!/bin/sh
+# Alacritty's colors. Needs alacritty/NAME.toml for each theme, and in alacritty.toml:
+#   [general]
+#   import = ["~/.config/alacritty/theme.toml"]
+# If a file isn't named like its theme, name it in themes.toml:
+#   [nord.extra]
+#   palette = "other"
+set -eu
+cd "${XDG_CONFIG_HOME:-$HOME/.config}/alacritty"
+colors=${DESKD_EXTRA_PALETTE:-$DESKD_THEME}.toml
+[ -f "$colors" ] || { echo "alacritty/$colors is missing" >&2; exit 1; }
+# In one step, so that open terminals never read half of it.
+part=$(mktemp theme.toml.XXXXXX)
+trap 'rm -f "$part"' EXIT
+cat "$colors" >"$part"
+chmod 644 "$part"
+mv -f "$part" theme.toml

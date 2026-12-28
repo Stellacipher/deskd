@@ -1,0 +1,4 @@
+#!/bin/sh
+# Has swaync read its style.css again, for one that imports ../waybar/colors.css.
+set -eu
+timeout 2 swaync-client -rs || true # it may not be running

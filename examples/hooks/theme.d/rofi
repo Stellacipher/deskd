@@ -1,0 +1,11 @@
+#!/bin/sh
+# rofi's colors. Needs rofi/NAME.rasi for each theme, and in config.rasi:
+#   @theme "~/.config/rofi/theme.rasi"
+# If a file isn't named like its theme, name it in themes.toml:
+#   [nord.extra]
+#   palette = "other"
+set -eu
+cd "${XDG_CONFIG_HOME:-$HOME/.config}/rofi"
+colors=${DESKD_EXTRA_PALETTE:-$DESKD_THEME}.rasi
+[ -f "$colors" ] || { echo "rofi/$colors is missing" >&2; exit 1; }
+ln -sfn "$colors" theme.rasi
