@@ -65,6 +65,12 @@ pub fn processes(root: &Path) -> Vec<Process> {
         .collect()
 }
 
+/// The one that uses the most memory first.
+pub fn largest_first(mut processes: Vec<Process>) -> Vec<Process> {
+    processes.sort_by_key(|process| std::cmp::Reverse(process.memory));
+    processes
+}
+
 /// How much of all cores each process used in between, in percent. The busiest first.
 pub fn process_usage(before: &[Process], now: Vec<Process>, ticks: u64) -> Vec<(f64, Process)> {
     let old: HashMap<_, _> = before.iter().map(|p| (p.id(), p.ticks)).collect();
@@ -259,6 +265,17 @@ mod tests {
         assert_eq!(found[0].0, 5.0);
         let found = process_usage(&before, before.to_vec(), 0);
         assert_eq!(found[0].0, 0.0);
+    }
+
+    #[test]
+    fn processes_are_largest_first() {
+        let sized = |pid, memory| Process {
+            memory,
+            ..process(pid, 1, 0)
+        };
+        let found = largest_first(vec![sized(1, 20), sized(2, 700), sized(3, 30)]);
+        let found: Vec<_> = found.iter().map(|process| process.pid).collect();
+        assert_eq!(found, [2, 3, 1]);
     }
 
     #[test]

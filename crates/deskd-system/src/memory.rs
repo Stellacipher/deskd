@@ -46,8 +46,7 @@ impl Subject for Memory {
             size(memory.swap.saturating_sub(memory.swap_free)),
             size(memory.swap)
         ));
-        let mut processes = stats::processes(&self.root);
-        processes.sort_by_key(|process| std::cmp::Reverse(process.memory));
+        let processes = stats::largest_first(stats::processes(&self.root));
         Ok(Reading {
             total: format!("{} / {}   {percent:.0}%", size(used), size(memory.total)),
             percent,
