@@ -270,7 +270,7 @@ pub fn render(rules: &Rules) -> String {
     HEADER.to_owned() + &lines.collect::<String>()
 }
 
-/// Read what `render` or the Python menu wrote, skipping bad lines as monitors.lua does.
+/// Read what `render` wrote, skipping bad lines as monitors.lua does.
 pub fn parse_old(text: &str) -> Rules {
     let rule = |line: &str| {
         let fields: Vec<&str> = line.split('\t').collect();

@@ -90,21 +90,6 @@ impl Store {
     }
 }
 
-/// Take over the Python menu's rules. Returns whether there were any to take.
-pub fn import(paths: &Paths) -> Result<bool> {
-    let old = paths.user_config.join("hypr/monitors.conf");
-    let store = Store::new(paths.clone(), None);
-    if store.toml().exists() || !old.exists() {
-        return Ok(false);
-    }
-    let text = fs::read(&old).with_context(|| old.display().to_string())?;
-    let rules = parse_old(&String::from_utf8_lossy(&text));
-    for (key, rule) in &rules {
-        store.save(key, Some(rule))?;
-    }
-    Ok(!rules.is_empty())
-}
-
 /// What to write for a rule. Defaults are left out.
 fn changes(rule: &Rule) -> Vec<(&'static str, Change)> {
     let default = Rule::default();
@@ -194,16 +179,5 @@ mod tests {
         config::write_atomic(&store.toml(), "[DP-1]\nscale = \"x\"\n").unwrap();
         assert!(store.save("DP-2", Some(&Rule::default())).is_err());
         assert!(!store.state().exists());
-    }
-
-    #[test]
-    fn imports_once() {
-        let (_folder, paths, store) = store();
-        assert!(!import(&paths).unwrap());
-        let old = paths.user_config.join("hypr/monitors.conf");
-        config::write_atomic(&old, OLD).unwrap();
-        assert!(import(&paths).unwrap());
-        assert_eq!(store.load().unwrap(), parse_old(OLD));
-        assert!(!import(&paths).unwrap());
     }
 }

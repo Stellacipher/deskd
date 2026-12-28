@@ -80,8 +80,6 @@ enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    /// Take over the settings of the menus that deskd replaces
-    Import,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -188,6 +186,8 @@ enum Scan {
 enum ConfigCommand {
     /// Name the file, line and problem of every mistake
     Check,
+    /// Bring the settings of an older deskd up to date
+    Migrate,
 }
 
 fn main() -> ExitCode {
@@ -218,7 +218,7 @@ fn main() -> ExitCode {
         Command::BatteryReport { days } => {
             Paths::from_env().and_then(|paths| totals::print(&paths, days))
         }
-        Command::Daemon | Command::Config { .. } | Command::Import => become_menus(),
+        Command::Daemon | Command::Config { .. } => become_menus(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

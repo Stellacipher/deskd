@@ -57,7 +57,7 @@ struct Parts {
 }
 
 impl Menu for SoundMenu {
-    // The bar's and the old menus' name for it.
+    // The bar's name for it.
     const NAME: &'static str = "audio";
     const ALONG: Along = Along::End;
     const WIDTH: i32 = 460;

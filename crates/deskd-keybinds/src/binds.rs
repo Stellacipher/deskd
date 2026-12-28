@@ -192,7 +192,7 @@ fn resolve(keys: &str, mod_key: Mod) -> String {
     }
 }
 
-/// Read what `render` or the Python menu wrote. Bad lines are skipped, as in keybinds.lua.
+/// Read what `render` wrote. Bad lines are skipped, as in keybinds.lua.
 pub fn parse(text: &str) -> Changes {
     let mut changes = Changes::default();
     let keys = |text: &str| Keys::try_from(text.to_owned()).ok();

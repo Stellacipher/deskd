@@ -172,24 +172,6 @@ pub fn declared() -> Result<Vec<Bind>> {
     Ok(serde_json::from_str(&text)?)
 }
 
-/// Take over the Python menu's changes. Returns whether there were any to take.
-pub fn import(paths: &Paths) -> Result<bool> {
-    let old = paths.user_config.join("hypr/keybinds.conf");
-    let store = Store::new(paths.clone(), None);
-    if store.toml().exists() || !old.exists() {
-        return Ok(false);
-    }
-    let text = fs::read(&old).with_context(|| old.display().to_string())?;
-    let changes = parse(&String::from_utf8_lossy(&text));
-    if changes == Changes::default() {
-        return Ok(false);
-    }
-    // Hyprland has them already.
-    store.write(&render(&changes))?;
-    config::edit_tables(&store.toml(), edits(&Changes::default(), &changes))?;
-    Ok(true)
-}
-
 /// What to change in the TOML.
 fn edits(old: &Changes, new: &Changes) -> Vec<TableChange> {
     let mut edits: Vec<TableChange> = Vec::new();
@@ -382,21 +364,6 @@ mod tests {
         let (_folder, store, fake) = store(Fake::default());
         config::write_atomic(&store.toml(), "[keys]\nx = \"G\"\n").unwrap();
         assert!(store.save(&changes(CHANGES), &declared()).is_err());
-        assert_eq!(fake.lock().unwrap().reloads, 0);
-    }
-
-    #[test]
-    fn imports_once() {
-        let (_folder, store, fake) = store(Fake::default());
-        let old = store.paths.user_config.join("hypr/keybinds.conf");
-        config::write_atomic(&old, "# only a comment\n").unwrap();
-        assert!(!import(&store.paths).unwrap());
-        config::write_atomic(&old, &render(&changes(CHANGES))).unwrap();
-        assert!(import(&store.paths).unwrap());
-        assert_eq!(store.load().unwrap(), changes(CHANGES));
-        assert!(!import(&store.paths).unwrap());
-        // Hyprland needs nothing after that.
-        store.sync(&changes(CHANGES)).unwrap();
         assert_eq!(fake.lock().unwrap().reloads, 0);
     }
 }

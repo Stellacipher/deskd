@@ -157,19 +157,15 @@ fn the_daemon_answers_the_command() {
 }
 
 #[test]
-fn import_takes_the_old_settings() {
+fn config_migrate_updates_old_themes() {
     let home = Home::new();
-    home.write(".config/hypr/pointer.conf", "mouse_scroll\t3.0\n");
-    assert!(home.run(&["import"]).status.success());
-    assert_eq!(
-        home.read(".config/deskd/pointer.toml"),
-        "[mouse]\nscroll = 3.0\n"
-    );
-    let again = home.run(&["import"]);
-    assert!(again.status.success());
-    assert!(
-        stdout(&again).contains("Nothing to import"),
-        "{}",
-        stdout(&again)
-    );
+    let theme = "[a]\nlabel = \"A\"\nmode = \"dark\"\n";
+    let old = format!("{theme}zed = \"X\"\n");
+    home.write(".config/deskd/themes.toml", &old);
+    let output = home.run(&["config", "migrate"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("themes.toml"));
+    let new = format!("{theme}\n[a.extra]\nzed = \"X\"\n");
+    assert_eq!(home.read(".config/deskd/themes.toml"), new);
+    assert_eq!(stdout(&home.run(&["config", "migrate"])), "");
 }

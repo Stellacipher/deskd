@@ -312,7 +312,7 @@ fn finds_connected_trackpads() {
 #[test]
 fn sync_catches_up_with_the_toml() {
     let home = Home::new("ok");
-    // Without a TOML, Hyprland keeps using its own defaults or the Python menu's file.
+    // Without a TOML, Hyprland keeps using its own defaults.
     home.store.sync(&PointerConfig::default(), &[]).unwrap();
     assert!(!home.state().exists());
     home.write(home.toml(), "[mouse]\nscroll = 2.0\n");
@@ -320,25 +320,6 @@ fn sync_catches_up_with_the_toml() {
     home.store.sync(&with_scroll(2.0), &[]).unwrap();
     assert_eq!(home.evals(), 1, "nothing changed the second time");
     assert_eq!(home.store.last_applied(), Some(with_scroll(2.0)));
-}
-
-#[test]
-fn import_converts_once() {
-    let home = Home::new("ok");
-    assert!(!home.store.import().unwrap(), "nothing to import");
-    home.write(
-        home.folder.path().join("config/hypr/pointer.conf"),
-        "mouse_scroll\t3.0\ntap_to_click\ton\ntrackpad\tpad\n",
-    );
-    assert!(home.store.import().unwrap());
-    assert_eq!(
-        read(home.toml()),
-        "[mouse]\nscroll = 3.0\n\n[trackpad]\ntap_to_click = true\n"
-    );
-    assert_eq!(home.store.known_trackpads(), ["pad"]);
-    home.write(home.toml(), "# mine\n");
-    assert!(!home.store.import().unwrap());
-    assert_eq!(read(home.toml()), "# mine\n");
 }
 
 #[test]

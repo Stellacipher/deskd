@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use deskd_core::paths::Paths;
+use deskd_look::migrate::migrate;
 
 fn main() -> ExitCode {
     match run() {
@@ -32,16 +33,10 @@ fn run() -> Result<ExitCode> {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        ["import"] => {
-            let imported = registry::import(&paths)?;
-            println!(
-                "{}",
-                if imported.is_empty() {
-                    "Nothing to import".to_owned()
-                } else {
-                    format!("Imported: {}", imported.join(", "))
-                }
-            );
+        ["config", "migrate"] => {
+            if migrate(&paths)? {
+                println!("Brought themes.toml up to date");
+            }
         }
         _ => bail!("use the deskd command"),
     }

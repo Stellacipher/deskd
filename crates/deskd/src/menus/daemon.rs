@@ -12,6 +12,7 @@ use deskd_core::hypr::Hypr;
 use deskd_core::ipc;
 use deskd_core::logs;
 use deskd_core::paths::Paths;
+use deskd_look::migrate::migrate;
 use deskd_ui::gio::{self, prelude::*};
 use deskd_ui::glib;
 use deskd_ui::menu::Context;
@@ -39,9 +40,9 @@ pub fn run(paths: Paths) -> Result<()> {
         let context = Context::new(paths.clone(), Hypr::from_env(), move |title, text| {
             notify(bus.as_ref(), title, text)
         });
-        // What came with an update, or was never imported.
-        if let Err(error) = registry::import(&paths) {
-            context.notify("Old settings not imported", &format!("{error:#}"));
+        // Reading the settings notifies about what couldn't be brought up to date.
+        if let Err(error) = migrate(&paths) {
+            eprintln!("deskd: {error:#}");
         }
         let host = Host::new(context.clone());
         registry::register(&host, &context);

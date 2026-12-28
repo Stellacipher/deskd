@@ -1,17 +1,14 @@
 //! The one list of menus. To add one, write its crate and name it here.
 
-use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 
-use anyhow::Result;
 use deskd_audio::SoundMenu;
 use deskd_bluetooth::BluetoothMenu;
 use deskd_calendar::CalendarMenu;
 use deskd_clamav::ClamavMenu;
 use deskd_control::{ControlMenu, SettingsMenu};
-use deskd_core::config::{self, Change, ConfigError};
-use deskd_core::hypr::Hypr;
+use deskd_core::config::{self, ConfigError};
 use deskd_core::paths::Paths;
 use deskd_core::settings::Settings;
 use deskd_disk::DiskMenu;
@@ -19,7 +16,6 @@ use deskd_display::DisplayMenu;
 use deskd_keybinds::KeybindsMenu;
 use deskd_look::{AppearanceMenu, ThemeMenu, WallpaperMenu};
 use deskd_pointer::PointerMenu;
-use deskd_pointer::settings::Store;
 use deskd_power::{PowerMenu, UsageMenu};
 use deskd_system::{CpuMenu, MemoryMenu};
 use deskd_ui::Host;
@@ -82,28 +78,6 @@ pub fn register(host: &Rc<Host>, context: &Context) {
     host.add_check(move || deskd_look::theme::themes(&paths).err());
     menus().iter().for_each(|menu| (menu.add)(host));
     deskd_look::follow(host, context);
-}
-
-/// Take over old settings that aren't in the TOML files yet. Returns what it took.
-pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
-    let mut imported = deskd_look::old::import(paths)?;
-    if Store::new(paths.clone(), Hypr::from_env()).import()? {
-        imported.push("Mouse & trackpad");
-    }
-    if deskd_display::import(paths)? {
-        imported.push("Displays");
-    }
-    if deskd_keybinds::import(paths)? {
-        imported.push("Keybinds");
-    }
-    let bar_off = paths.state.with_file_name("fullscreen-bar-off");
-    if bar_off.exists() {
-        let change = ("bar", "over_fullscreen", Change::Set(false.into()));
-        config::edit(&Settings::file(paths), &[change])?;
-        fs::remove_file(&bar_off)?;
-        imported.push("Bar over fullscreen");
-    }
-    Ok(imported)
 }
 
 /// The mistakes in the settings files.

@@ -9,4 +9,3 @@ mod menu;
 mod store;
 
 pub use menu::KeybindsMenu;
-pub use store::import;

@@ -10,5 +10,4 @@ mod store;
 mod trial;
 
 pub use menu::DisplayMenu;
-pub use store::import;
 pub use trial::run as run_trial;

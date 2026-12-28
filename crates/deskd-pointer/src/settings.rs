@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
-use anyhow::{Context, anyhow};
 use deskd_core::config::{self, Change, ConfigError};
 use deskd_core::hypr::{EvalError, Hypr};
 use deskd_core::paths::Paths;
@@ -187,7 +186,7 @@ pub fn render(config: &PointerConfig, trackpads: &[String]) -> String {
     text
 }
 
-/// Read what `render` or the Python menu wrote, skipping bad lines.
+/// Read what `render` wrote, skipping bad lines.
 pub fn parse_old(text: &str) -> (PointerConfig, Vec<String>) {
     fn number(to: &mut Speed, text: &str) {
         *to = Speed::parse(text).unwrap_or(*to);
@@ -287,19 +286,6 @@ impl Store {
             self.restore_state(before.as_deref());
             error.to_string()
         })
-    }
-
-    /// Take over the Python menu's settings. Returns whether there were any to take.
-    pub fn import(&self) -> anyhow::Result<bool> {
-        let path = self.paths.user_config.join("hypr/pointer.conf");
-        if self.toml().exists() || !path.exists() {
-            return Ok(false);
-        }
-        let text = fs::read_to_string(&path).with_context(|| path.display().to_string())?;
-        let (config, trackpads) = parse_old(&text);
-        self.save(&PointerConfig::default(), &config, &trackpads)
-            .map_err(|error| anyhow!(error))?;
-        Ok(true)
     }
 
     /// Write the state file and apply it. Returns what it held before.

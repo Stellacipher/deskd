@@ -5,7 +5,7 @@ mod follow;
 pub mod font;
 mod hooks;
 mod menus;
-pub mod old;
+pub mod migrate;
 pub mod theme;
 pub mod wallpaper;
 
