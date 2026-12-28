@@ -51,7 +51,8 @@ impl Compositor {
             .collect()
     }
 
-    fn listen(&self, folder: &std::path::Path) -> Hypr {
+    /// Start answering on the socket in this folder.
+    pub fn listen(&self, folder: &std::path::Path) -> Hypr {
         let listener = UnixListener::bind(folder.join(".socket.sock")).unwrap();
         let this = self.clone();
         thread::spawn(move || {
@@ -255,6 +256,11 @@ impl Desk {
     /// The texts of the row that is selected, with spaces in between.
     pub fn selected(&self) -> String {
         let card = self.card().expect("a menu is open");
+        let mut marked = 0;
+        walk(&card, &mut |widget| {
+            marked += usize::from(widget.has_css_class("selected"))
+        });
+        assert_eq!(marked, 1, "rows that look selected");
         let row = find(&card, &|widget| widget.has_css_class("selected"));
         let mut texts = Vec::new();
         walk(&row.expect("a row is selected"), &mut |widget| {

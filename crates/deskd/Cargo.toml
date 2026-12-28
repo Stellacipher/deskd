@@ -23,6 +23,7 @@ deskd-bar     = { workspace = true }
 deskd-calendar = { workspace = true }
 deskd-control = { workspace = true }
 deskd-core    = { workspace = true }
+deskd-display = { workspace = true }
 deskd-look    = { workspace = true }
 deskd-media   = { workspace = true }
 deskd-pointer = { workspace = true }
@@ -32,5 +33,6 @@ deskd-ui      = { workspace = true }
 deskd-weather = { workspace = true }
 
 [dev-dependencies]
+deskd-testing = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

@@ -16,6 +16,10 @@ use deskd_ui::menu::Context;
 use crate::wallpaper::{Target, restore};
 use crate::{font, theme};
 
+/// How the copy for the Python popups starts. It isn't the user's choice, so it isn't
+/// imported.
+pub const WRITTEN_BY_DESKD: &str = "# Written by deskd";
+
 /// Open apps redraw with each new font size, so wait for the last one.
 const QUIET: Duration = Duration::from_millis(400);
 
@@ -94,7 +98,7 @@ fn write_old(paths: &Paths, look: &Look) {
         return;
     }
     let text = format!(
-        "# Written by deskd for the Python popups.\ntext_size\t{}\nrow_spacing\t{}\n\
+        "{WRITTEN_BY_DESKD} for the Python popups.\ntext_size\t{}\nrow_spacing\t{}\n\
          corners\t{}\nopacity\t{}\nanimation\t{}\n",
         look.text.size.get(),
         look.menus.row_spacing.get(),

@@ -144,6 +144,9 @@ enum Job {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Try a change of the displays, and undo it unless "keep" is typed; for the menu
+    #[command(hide = true)]
+    DisplayTrial { trial: String },
 }
 
 #[derive(Subcommand)]
@@ -212,6 +215,7 @@ fn run_job(job: Job) -> Result<()> {
     match job {
         Job::BatteryLog => sample::run_once(&paths),
         Job::BatteryWarn { dry_run } => warn::run_once(&paths, dry_run),
+        Job::DisplayTrial { trial } => deskd_display::run_trial(&paths, &trial),
     }
 }
 

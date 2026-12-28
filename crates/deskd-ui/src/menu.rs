@@ -178,6 +178,13 @@ impl Context {
         }
     }
 
+    /// Hide the open menu for a moment, so that Hyprland gives it a place again.
+    pub fn show_again(&self) {
+        if let Some(host) = self.host() {
+            host.show_again();
+        }
+    }
+
     /// Use changed theme colors.
     pub fn refresh_style(&self) {
         if let Some(host) = self.host() {
@@ -261,6 +268,14 @@ impl Card {
 
     pub fn set_visible(&self, on: bool) {
         self.content.set_visible(on);
+    }
+
+    pub fn add_css_class(&self, name: &str) {
+        self.content.add_css_class(name);
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        self.content.set_sensitive(on);
     }
 
     /// Add the line that says what went wrong. A menu has at most one.

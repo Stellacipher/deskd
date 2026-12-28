@@ -11,6 +11,7 @@ use deskd_core::config::{self, Change, ConfigError};
 use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
 use deskd_core::settings::Settings;
+use deskd_display::DisplayMenu;
 use deskd_look::{AppearanceMenu, ThemeMenu, WallpaperMenu};
 use deskd_pointer::PointerMenu;
 use deskd_pointer::settings::Store;
@@ -31,6 +32,7 @@ fn menus() -> Vec<Registered> {
         registered::<PointerMenu>(),
         registered::<CalendarMenu>(),
         registered::<WeatherMenu>(),
+        registered::<DisplayMenu>(),
         registered::<MemoryMenu>(),
         registered::<CpuMenu>(),
         registered::<SoundMenu>(),
@@ -73,6 +75,9 @@ pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
     let mut imported = deskd_look::old::import(paths)?;
     if Store::new(paths.clone(), Hypr::from_env()).import()? {
         imported.push("Mouse & trackpad");
+    }
+    if deskd_display::import(paths)? {
+        imported.push("Displays");
     }
     let bar_off = paths.state.with_file_name("fullscreen-bar-off");
     if bar_off.exists() {

@@ -1,0 +1,5 @@
+/* The displays menu. */
+.mn-row.changed label { color: @blue; }
+.dp-question, .dp-settings { margin-top: 0; }
+.dp-question { margin-bottom: 14px; }
+.dp-question .mn-question { margin: 0 -12px; }

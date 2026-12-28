@@ -8,6 +8,7 @@ use deskd_core::look::{Animation, Look};
 use deskd_core::paths::Paths;
 
 use crate::files::shorten;
+use crate::follow::WRITTEN_BY_DESKD;
 use crate::theme;
 
 /// Import what isn't in the TOML files yet. Returns what was imported.
@@ -30,6 +31,7 @@ pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
     if look.text == Look::default().text
         && look.menus == Look::default().menus
         && let Ok(text) = fs::read_to_string(old)
+        && !text.starts_with(WRITTEN_BY_DESKD)
     {
         changes.extend(text.lines().filter_map(appearance));
     }
@@ -169,5 +171,15 @@ mod tests {
         assert_eq!(themes["x"].palette.as_deref(), Some("y"));
         assert_eq!(themes["x"].label, "Rosé \"X\"");
         assert!(import(&paths).unwrap().is_empty());
+    }
+
+    #[test]
+    fn leaves_the_copy_that_deskd_writes() {
+        let (_folder, paths) = home();
+        let old = paths.user_config.join("waybar/appearance.conf");
+        let text = format!("{WRITTEN_BY_DESKD} for the Python popups.\ntext_size\t20\n");
+        config::write_atomic(&old, &text).unwrap();
+        assert!(import(&paths).unwrap().is_empty());
+        assert!(!Look::file(&paths).exists());
     }
 }

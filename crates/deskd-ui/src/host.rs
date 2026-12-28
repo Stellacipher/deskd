@@ -57,6 +57,8 @@ struct Entry {
     window: MenuWindow,
     card: Card,
     selected: RefCell<String>,
+    /// The row that looks selected. It may not be one of the menu's rows anymore.
+    marked: RefCell<Option<Row>>,
 }
 
 /// A menu of any type, with the settings it has now.
@@ -182,6 +184,7 @@ impl Host {
             window,
             card,
             selected: RefCell::default(),
+            marked: RefCell::default(),
         }));
     }
 
@@ -460,6 +463,12 @@ impl Host {
         let rows = menu.menu.rows();
         // The selected row may have gone away.
         let found = rows.iter().find(|row| row.key() == key).or(rows.first());
+        if let Some(old) = menu.marked.replace(found.cloned())
+            && found != Some(&old)
+        {
+            old.set_selected(false);
+            old.reset();
+        }
         let key = found.map(|row| row.key().to_owned()).unwrap_or_default();
         for row in &rows {
             row.set_selected(row.key() == key);
@@ -490,6 +499,13 @@ impl Host {
         let mut rows = rows.into_iter().flatten();
         if let Some(row) = rows.find(|row| row.is_selected()) {
             scroll_to(row.widget().upcast_ref());
+        }
+    }
+
+    pub(crate) fn show_again(&self) {
+        if let Some(menu) = self.entry() {
+            menu.window.window.set_visible(false);
+            menu.window.window.set_visible(true);
         }
     }
 

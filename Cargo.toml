@@ -14,6 +14,7 @@ deskd-bar = { path = "crates/deskd-bar" }
 deskd-calendar = { path = "crates/deskd-calendar" }
 deskd-control = { path = "crates/deskd-control" }
 deskd-core = { path = "crates/deskd-core" }
+deskd-display = { path = "crates/deskd-display" }
 deskd-look = { path = "crates/deskd-look" }
 deskd-media = { path = "crates/deskd-media" }
 deskd-pointer = { path = "crates/deskd-pointer" }

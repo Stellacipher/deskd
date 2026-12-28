@@ -83,12 +83,34 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T, ConfigError
 /// Change single keys, given as (table, key), and keep the rest of the file. An empty
 /// table is the top of the file, and "a.b" is table b in a.
 pub fn edit(path: &Path, changes: &[(&str, &str, Change)]) -> Result<(), ConfigError> {
+    let changes = changes.iter().map(|(table, key, change)| {
+        let names = table.split('.').filter(|name| !name.is_empty());
+        (names.collect(), *key, change)
+    });
+    change(path, changes.collect())
+}
+
+/// Change keys of one table, which is reached through others with these names. The names
+/// can have dots in them.
+pub fn edit_table(
+    path: &Path,
+    names: &[&str],
+    changes: Vec<(&str, Change)>,
+) -> Result<(), ConfigError> {
+    let changes = changes
+        .iter()
+        .map(|(key, change)| (names.to_vec(), *key, change));
+    change(path, changes.collect())
+}
+
+fn change(path: &Path, changes: Vec<(Vec<&str>, &str, &Change)>) -> Result<(), ConfigError> {
     let text = read(path)?;
     let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
         ConfigError::at(path, &text, error.span(), error.message())
     })?;
-    for (table, key, change) in changes {
-        let names = table.split('.').filter(|name| !name.is_empty());
+    for (names, key, change) in changes {
+        let names = names.into_iter();
+        let table = names.clone().collect::<Vec<_>>().join(".");
         let mut keys: &mut dyn TableLike = document.as_table_mut();
         if matches!(change, Change::Remove) && !has_table(keys, names.clone()) {
             continue;

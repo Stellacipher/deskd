@@ -166,11 +166,13 @@ dependencies = [
  "deskd-calendar",
  "deskd-control",
  "deskd-core",
+ "deskd-display",
  "deskd-look",
  "deskd-media",
  "deskd-pointer",
  "deskd-power",
  "deskd-system",
+ "deskd-testing",
  "deskd-ui",
  "deskd-weather",
  "serde_json",
@@ -230,6 +232,21 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "deskd-display"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
