@@ -24,6 +24,7 @@ deskd-calendar = { workspace = true }
 deskd-control = { workspace = true }
 deskd-core    = { workspace = true }
 deskd-display = { workspace = true }
+deskd-keybinds = { workspace = true }
 deskd-look    = { workspace = true }
 deskd-media   = { workspace = true }
 deskd-pointer = { workspace = true }

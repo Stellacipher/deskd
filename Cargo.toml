@@ -15,6 +15,7 @@ deskd-calendar = { path = "crates/deskd-calendar" }
 deskd-control = { path = "crates/deskd-control" }
 deskd-core = { path = "crates/deskd-core" }
 deskd-display = { path = "crates/deskd-display" }
+deskd-keybinds = { path = "crates/deskd-keybinds" }
 deskd-look = { path = "crates/deskd-look" }
 deskd-media = { path = "crates/deskd-media" }
 deskd-pointer = { path = "crates/deskd-pointer" }
@@ -26,6 +27,7 @@ deskd-weather = { path = "crates/deskd-weather" }
 
 anyhow     = "1"
 clap       = { version = "4", features = ["derive"] }
+futures-channel = "0.3"
 gtk4       = { version = "0.11", features = ["v4_16"] }
 gtk4-layer-shell = "0.9"
 jiff       = { version = "1", features = ["serde"] }

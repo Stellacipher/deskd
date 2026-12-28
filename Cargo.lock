@@ -167,6 +167,7 @@ dependencies = [
  "deskd-control",
  "deskd-core",
  "deskd-display",
+ "deskd-keybinds",
  "deskd-look",
  "deskd-media",
  "deskd-pointer",
@@ -243,6 +244,21 @@ dependencies = [
  "deskd-testing",
  "deskd-ui",
  "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "deskd-keybinds"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "futures-channel",
  "serde",
  "serde_json",
  "tempfile",
@@ -327,6 +343,7 @@ name = "deskd-ui"
 version = "0.1.0"
 dependencies = [
  "deskd-core",
+ "deskd-testing",
  "gtk4",
  "gtk4-layer-shell",
  "serde",

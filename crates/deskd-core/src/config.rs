@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use serde::de::DeserializeOwned;
-pub use toml_edit::Value;
+pub use toml_edit::{Array, Value};
 use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 /// A settings file that can't be used, and where the mistake is.
@@ -102,6 +102,17 @@ pub fn edit_table(
         .map(|(key, change)| (names.to_vec(), *key, change));
     change(path, changes.collect())
 }
+
+/// Change keys of several tables in one step: (the names that lead to it, key, change).
+pub fn edit_tables(path: &Path, changes: Vec<TableChange>) -> Result<(), ConfigError> {
+    let changes = changes.iter().map(|(names, key, change)| {
+        let names = names.iter().map(String::as_str);
+        (names.collect(), key.as_str(), change)
+    });
+    change(path, changes.collect())
+}
+
+pub type TableChange = (Vec<String>, String, Change);
 
 fn change(path: &Path, changes: Vec<(Vec<&str>, &str, &Change)>) -> Result<(), ConfigError> {
     let text = read(path)?;

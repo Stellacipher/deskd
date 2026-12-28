@@ -324,6 +324,14 @@ impl Row {
         &self.0.key
     }
 
+    /// What an action says it does.
+    pub fn text(&self) -> &str {
+        match &self.0.kind {
+            Kind::Action { text, .. } => text,
+            _ => "",
+        }
+    }
+
     /// Show whether a toggle is on.
     pub fn set_on(&self, on: bool) {
         if let Kind::Toggle { switch, .. } = &self.0.kind {

@@ -1,6 +1,7 @@
 //! The menus' window, rows, keys and styles.
 
 pub mod host;
+pub mod items;
 pub mod jobs;
 pub mod keys;
 pub mod list;

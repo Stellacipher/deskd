@@ -135,6 +135,15 @@ impl List {
         &self.0.scroller
     }
 
+    /// Another group in it, which the caller gives its place.
+    pub(crate) fn group(&self) -> Group {
+        Group::new(self.host())
+    }
+
+    pub(crate) fn host(&self) -> Weak<Host> {
+        self.0.group.0.host.clone()
+    }
+
     /// Hide the rows that a search doesn't find.
     pub fn search(&self, text: &str) {
         for row in &self.all_rows() {

@@ -49,6 +49,7 @@ window { background: transparent; }
 .mn-row.danger .mn-info { color: @base; }
 .mn-details { margin-left: 28px; }
 .mn-question { padding: 7px 12px; font-size: 15px; color: @text; }
+.mn-about { padding: 2px 12px 4px 12px; }
 .mn-status { min-height: 20px; margin-top: 8px; font-size: 13px; color: @subtext; }
 .gone { opacity: 0.4; }
 

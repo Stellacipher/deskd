@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 
 use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
-use gtk4::gdk::Key;
+use gtk4::gdk::{Key, ModifierType};
 use gtk4::prelude::*;
 use serde::de::DeserializeOwned;
 
@@ -44,9 +44,18 @@ pub trait Menu: 'static {
     }
     /// The search changed; see `Card::search`.
     fn searched(&self, _text: &str) {}
+    /// The key of the row to select after a search, if it isn't the top one.
+    fn found(&self) -> Option<String> {
+        None
+    }
     /// Whether typing searches now.
     fn can_search(&self) -> bool {
         true
+    }
+    /// Get a key press as it is, such as to assign it to something. Returns whether
+    /// that is all to do with it.
+    fn captured(&self, _press: &Press) -> bool {
+        false
     }
     /// Use a key before the menu does. Returns whether it did.
     fn key(&self, _row: Option<&Row>, _key: Key) -> bool {
@@ -61,6 +70,14 @@ pub trait Menu: 'static {
     /// Size what isn't sized by styles. Called with each new look, and before the menu
     /// slides open.
     fn fit(&self, _look: &Look) {}
+}
+
+/// A key with the modifiers that were held.
+pub struct Press {
+    pub key: Key,
+    /// The place on the keyboard, whatever the modifiers and the layout make of it.
+    pub code: u32,
+    pub held: ModifierType,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,6 +181,12 @@ impl Context {
         }
     }
 
+    pub(crate) fn mark(&self, key: &str) {
+        if let Some(host) = self.host() {
+            host.mark(key);
+        }
+    }
+
     /// Select the same row again, as the rows changed.
     pub fn rows_changed(&self) {
         if let Some(host) = self.host() {
@@ -201,7 +224,7 @@ impl Context {
 
     /// For a menu's `key`: whether this is only the repeat of a held key.
     pub fn is_repeat(&self, key: Key) -> bool {
-        self.host().is_some_and(|host| host.press(key.to_lower()))
+        self.host().is_some_and(|host| host.hold(key.to_lower()))
     }
 
     pub fn is_open(&self, menu: &str) -> bool {

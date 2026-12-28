@@ -17,7 +17,7 @@ use gtk4::prelude::*;
 use crate::keys::Held;
 use crate::list::scroll_to;
 use crate::look::Look;
-use crate::menu::{Arrow, Card, Context, HOME, Menu};
+use crate::menu::{Arrow, Card, Context, HOME, Menu, Press};
 use crate::rows::{Row, Used};
 use crate::style::Style;
 use crate::window::{MenuWindow, screen};
@@ -69,6 +69,8 @@ trait AnyMenu {
     fn first(&self) -> Option<String>;
     fn searched(&self, text: &str);
     fn can_search(&self) -> bool;
+    fn found(&self) -> Option<String>;
+    fn captured(&self, press: &Press) -> bool;
     fn key(&self, row: Option<&Row>, key: Key) -> bool;
     fn beside(&self, row: &Row, arrow: Arrow) -> Option<String>;
     fn wheel(&self, by: i32);
@@ -105,6 +107,14 @@ impl<M: Menu> AnyMenu for Loaded<M> {
 
     fn can_search(&self) -> bool {
         self.menu.can_search()
+    }
+
+    fn found(&self) -> Option<String> {
+        self.menu.found()
+    }
+
+    fn captured(&self, press: &Press) -> bool {
+        self.menu.captured(press)
     }
 
     fn key(&self, row: Option<&Row>, key: Key) -> bool {
@@ -194,10 +204,9 @@ impl Host {
         // Before GTK uses the arrow keys to move the focus.
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let host = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, state| {
-            host.upgrade()
-                .is_some_and(|host| host.key(key, state))
-                .into()
+        keys.connect_key_pressed(move |_, key, code, held| {
+            let press = Press { key, code, held };
+            host.upgrade().is_some_and(|host| host.press(&press)).into()
         });
         let host = Rc::downgrade(self);
         keys.connect_key_released(move |_, key, _, _| {
@@ -487,6 +496,13 @@ impl Host {
         }
     }
 
+    /// Select a row of the open menu, without scrolling to it.
+    pub(crate) fn mark(&self, key: &str) {
+        if let Some(menu) = self.entry() {
+            self.select(&menu, key);
+        }
+    }
+
     pub(crate) fn rows_changed(&self) {
         if let Some(menu) = self.entry() {
             let selected = menu.selected.borrow().clone();
@@ -522,7 +538,7 @@ impl Host {
         if menu.card.searching().is_some() {
             menu.card.set_search(text);
             menu.menu.searched(text);
-            self.select(menu, "");
+            self.select(menu, &menu.menu.found().unwrap_or_default());
         }
     }
 
@@ -580,7 +596,13 @@ impl Host {
         }
     }
 
-    /// Handle a key press. Returns whether it was used.
+    /// Handle a key press from the keyboard. Returns whether it was used.
+    pub fn press(self: &Rc<Self>, press: &Press) -> bool {
+        self.entry().is_some_and(|open| open.menu.captured(press))
+            || self.key(press.key, press.held)
+    }
+
+    /// Handle a key press that no menu captures. Returns whether it was used.
     pub fn key(self: &Rc<Self>, key: Key, state: ModifierType) -> bool {
         let Some(menu) = self.entry() else {
             return false;
@@ -626,7 +648,7 @@ impl Host {
             Key::Up => self.select_key(rows[(at + rows.len() - 1) % rows.len()].key()),
             Key::Down => self.select_key(rows[(at + 1) % rows.len()].key()),
             Key::Return | Key::KP_Enter => {
-                if !self.press(key) {
+                if !self.hold(key) {
                     self.activate(&menu, row);
                 }
             }
@@ -652,7 +674,7 @@ impl Host {
         }
         let key = key.to_lower();
         let letter = key.to_unicode();
-        let repeated = self.press(key);
+        let repeated = self.hold(key);
         if selected.is_armed() && matches!(letter, Some('y' | 'n')) {
             match letter {
                 _ if repeated => {}
@@ -676,7 +698,7 @@ impl Host {
     }
 
     /// Note that a key is down. Returns whether it already was.
-    pub(crate) fn press(&self, key: Key) -> bool {
+    pub(crate) fn hold(&self, key: Key) -> bool {
         self.held
             .borrow_mut()
             .press(key.into_glib(), Instant::now())

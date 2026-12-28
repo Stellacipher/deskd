@@ -16,7 +16,7 @@ use std::{env, fs, thread};
 
 use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
-use deskd_ui::menu::{Context, Menu};
+use deskd_ui::menu::{Context, Menu, Press};
 use deskd_ui::{Host, gdk, glib, gtk4 as gtk};
 use gtk::prelude::*;
 
@@ -289,6 +289,12 @@ impl Desk {
         let used = self.host.key(key, NONE);
         self.host.key_released(key);
         used
+    }
+
+    /// Press a key with modifiers, as the keyboard does. `code` is its place there.
+    pub fn press(&self, key: gdk::Key, code: u32, held: gdk::ModifierType) {
+        self.host.press(&Press { key, code, held });
+        self.host.key_released(key);
     }
 
     pub fn enter(&self) {
