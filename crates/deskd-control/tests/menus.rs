@@ -2,6 +2,8 @@ use deskd_control::{ControlMenu, SettingsMenu};
 use deskd_testing::Desk;
 use deskd_ui::gdk::Key;
 
+const CONFIG: &str = ".config/deskd/config.toml";
+
 #[test]
 #[ignore = "needs a display: scripts/test-headless.sh"]
 fn control_panel_and_settings() {
@@ -22,6 +24,20 @@ fn control_panel_and_settings() {
             r#"/dispatch hl.dsp.exec_cmd("'rofi' '-show' 'combi' '-combi-modes' 'drun#run' '-modes' 'combi'")"#
         ]
     );
+
+    // Another launcher counts at once.
+    desk.write(
+        CONFIG,
+        "[apps]\nlauncher = [\"fuzzel\", \"--log-level=none\"]\n",
+    );
+    desk.open("control");
+    desk.enter();
+    assert_eq!(
+        desk.compositor.commands(),
+        [r#"/dispatch hl.dsp.exec_cmd("'fuzzel' '--log-level=none'")"#]
+    );
+
+    std::fs::remove_file(desk.path(CONFIG)).unwrap();
 
     // Other words find a row too, and a search that finds nothing says so.
     desk.open("control");

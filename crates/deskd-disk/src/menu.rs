@@ -81,8 +81,7 @@ impl Owner for DiskMenu {
     /// Shows what uses the space, in a terminal.
     fn opens(&self, path: &str) -> bool {
         if glib::find_program_in_path("ncdu").is_some() {
-            self.context
-                .leave_for(&["alacritty", "-e", "ncdu", "-x", path]);
+            self.context.leave_for_terminal(&["ncdu", "-x", path]);
         } else {
             self.items().say("Install ncdu to see what uses the space");
         }

@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 
 use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
+use deskd_core::settings::{Apps, Settings};
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::prelude::*;
 use serde::de::DeserializeOwned;
@@ -150,15 +151,26 @@ impl Context {
     }
 
     /// Close, and start a program that goes on without deskd.
-    pub fn leave_for(&self, words: &[&str]) {
+    pub fn leave_for(&self, words: &[impl AsRef<str>]) {
         self.close();
+        let words: Vec<&str> = words.iter().map(AsRef::as_ref).collect();
         let started = match &self.hypr {
-            Some(hypr) => hypr.exec(words).map_err(|error| error.to_string()),
+            Some(hypr) => hypr.exec(&words).map_err(|error| error.to_string()),
             None => Err("Hyprland isn't running".to_owned()),
         };
         if let Err(problem) = started {
             self.notify(&format!("{} didn't start", words[0]), &problem);
         }
+    }
+
+    /// Close and run a command in the user's terminal.
+    pub fn leave_for_terminal(&self, command: &[&str]) {
+        self.leave_for(&self.apps().terminal(command));
+    }
+
+    /// The programs to open. A mistake in config.toml was reported when it was read.
+    pub fn apps(&self) -> Apps {
+        Settings::load(&self.paths).unwrap_or_default().apps
     }
 
     /// Read the settings files again now, after changing one.

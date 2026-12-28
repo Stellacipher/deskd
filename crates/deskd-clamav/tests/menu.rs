@@ -2,6 +2,8 @@ use deskd_clamav::ClamavMenu;
 use deskd_testing::Desk;
 use deskd_ui::gdk::Key;
 
+const CONFIG: &str = ".config/deskd/config.toml";
+
 #[test]
 #[ignore = "needs a display: scripts/test-headless.sh"]
 fn clamav() {
@@ -55,10 +57,11 @@ fn clamav() {
     for name in ["scan-20260101-1.log", "scan-20261201-1.log", "zzz.txt"] {
         desk.write(&format!(".cache/clamav/{name}"), "");
     }
+    desk.write(CONFIG, "[apps]\nterminal = [\"kitty\"]\n");
     desk.tap(Key::l);
     let ran = command();
     assert!(
-        ran.contains("'less' '") && ran.contains("scan-20261201-1.log'"),
+        ran.contains("'kitty' 'less' '") && ran.contains("scan-20261201-1.log'"),
         "{ran}"
     );
 }

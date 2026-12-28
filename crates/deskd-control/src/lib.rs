@@ -15,8 +15,8 @@ use deskd_ui::rows::Row;
 #[derive(Clone, Copy)]
 enum To {
     Menu(&'static str),
-    /// A program with its arguments.
-    Program(&'static [&'static str]),
+    /// The user's app launcher.
+    Launcher,
     Notifications,
 }
 
@@ -37,18 +37,8 @@ const fn link(to: To, icon: &'static str, text: &'static str, words: &'static st
     }
 }
 
-const APPS: &[&str] = &[
-    "rofi",
-    "-show",
-    "combi",
-    "-combi-modes",
-    "drun#run",
-    "-modes",
-    "combi",
-];
-
 const CONTROL: [Link; 6] = [
-    link(To::Program(APPS), "\u{f0c9}", "Apps", "launcher programs"),
+    link(To::Launcher, "\u{f0c9}", "Apps", "launcher programs"),
     link(
         To::Menu("clamav"),
         "\u{f132}",
@@ -126,7 +116,7 @@ pub fn linked() -> impl Iterator<Item = &'static str> {
 fn follow(context: &Context, to: To) {
     match to {
         To::Menu(name) => context.go_to(name),
-        To::Program(words) => context.leave_for(words),
+        To::Launcher => context.leave_for(context.apps().launcher.words()),
         To::Notifications => {
             context.close();
             if let Err(error) = deskd_media::toggle_panel() {

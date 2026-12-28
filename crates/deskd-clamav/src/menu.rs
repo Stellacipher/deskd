@@ -52,7 +52,7 @@ impl Menu for ClamavMenu {
                         menu.ask(true)
                     }),
                     row("update", "Update the virus database", 'u', |menu| {
-                        menu.start(&[], &["clamav-update"]);
+                        menu.start(false, &["clamav-update"]);
                     }),
                     row("log", "Show the last scan", 'l', Self::show_log),
                 ],
@@ -127,22 +127,24 @@ impl ClamavMenu {
         }
     }
 
-    /// Close, and have the deskd command do something, after these words.
-    fn start(&self, before: &[&str], job: &[&str]) {
+    /// Close, and have the deskd command do something.
+    fn start(&self, in_terminal: bool, job: &[&str]) {
         let deskd = match env::current_exe() {
             Ok(path) => path.with_file_name("deskd"),
             Err(error) => return self.say(&error.to_string()),
         };
         let deskd = deskd.to_string_lossy();
-        let mut words = before.to_vec();
-        words.extend([&*deskd, "run"]);
-        words.extend(job);
-        self.context.leave_for(&words);
+        let words = [&[&*deskd, "run"], job].concat();
+        if in_terminal {
+            self.context.leave_for_terminal(&words);
+        } else {
+            self.context.leave_for(&words);
+        }
     }
 
     fn scan(&self, target: &[&str]) {
         let job: Vec<&str> = ["clamav-scan"].iter().chain(target).copied().collect();
-        self.start(&["alacritty", "-e"], &job);
+        self.start(true, &job);
     }
 
     fn scan_path(&self, text: &str) {
@@ -162,7 +164,7 @@ impl ClamavMenu {
             // Without -R, less shows the control codes of old logs instead of obeying them.
             Some(log) => {
                 let log = log.to_string_lossy();
-                self.context.leave_for(&["alacritty", "-e", "less", &log]);
+                self.context.leave_for_terminal(&["less", &log]);
             }
             None => self.say("Nothing was scanned yet"),
         }

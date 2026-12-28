@@ -52,4 +52,13 @@ fn disk() {
         "{command}"
     );
     assert_eq!(desk.host.current(), None);
+
+    let mine = "[apps]\nterminal = [\"foot\"]\n";
+    desk.write(".config/deskd/config.toml", mine);
+    desk.open("disk");
+    desk.wait("the disks", || desk.shows("My Disk"));
+    desk.go_to("My Disk");
+    desk.enter();
+    let command = desk.compositor.commands().join("\n");
+    assert!(command.contains("(\"'foot' 'ncdu'"), "{command}");
 }
