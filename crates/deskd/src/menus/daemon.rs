@@ -5,10 +5,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use deskd_core::hypr::Hypr;
 use deskd_core::ipc;
+use deskd_core::logs;
 use deskd_core::paths::Paths;
 use deskd_ui::gio::{self, prelude::*};
 use deskd_ui::glib;
@@ -19,6 +21,9 @@ use crate::registry;
 
 /// Held on the session bus, so that only one daemon runs.
 const ID: &str = "org.jakestarr.deskd";
+
+/// How often to look for old logs. Time asleep doesn't count, so this is short.
+const CLEANUP: Duration = Duration::from_secs(60 * 60);
 
 thread_local! {
     /// Set on the main thread, the only one that may use GTK.
@@ -43,6 +48,13 @@ pub fn run(paths: Paths) -> Result<()> {
         if let Some(hypr) = Hypr::from_env() {
             thread::spawn(move || deskd_bar::run(&hypr));
         }
+        let paths = paths.clone();
+        thread::spawn(move || {
+            loop {
+                logs::remove_old(&paths);
+                thread::sleep(CLEANUP);
+            }
+        });
         let watch = reload::watch(&host).inspect_err(|error| {
             context.notify("Settings won't reload by themselves", &error.to_string());
         });

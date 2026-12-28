@@ -54,6 +54,9 @@ They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `swaync-client`, `wp
 `brightnessctl`, `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need
 `alacritty`, `dnf5`, `flatpak`, `ncdu`, `clamscan` or a power profile service.
 
+The logs of updates and virus scans, in `~/.cache/updates` and `~/.cache/clamav`, are deleted
+after 30 days.
+
 ## Settings
 
 Files in `~/.config/deskd` apply when saved. Every key is optional, and these are the
