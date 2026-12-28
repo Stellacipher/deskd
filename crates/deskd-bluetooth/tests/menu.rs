@@ -336,18 +336,23 @@ fn bluetooth() {
     });
     assert!(!desk.shows("Type 004321"));
 
-    // Saying no cancels, and so does closing the menu.
-    for is_closing in [false, true] {
+    // Saying no cancels, and so does closing the device or the menu.
+    for way in ["no", "device", "menu"] {
         fake.calls();
         use_row("Keys", "Pair and connect");
         desk.wait("pairing", || fake.pairing.borrow().is_some());
         let answer = fake.ask("RequestConfirmation", &[path(MOUSE), number.clone()]);
         desk.wait("the question", || desk.shows("Does Keys show"));
-        if is_closing {
-            desk.host.close();
-        } else {
-            desk.go_to("No");
-            desk.enter();
+        match way {
+            "menu" => desk.host.close(),
+            "device" => {
+                desk.go_to("Keys");
+                desk.enter();
+            }
+            _ => {
+                desk.go_to("No");
+                desk.enter();
+            }
         }
         desk.wait("the refusal", || is_refused(&answer));
         let text = "Canceled pairing Keys";

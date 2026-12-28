@@ -9,3 +9,6 @@ license.workspace = true
 deskd-core = { workspace = true }
 rustix = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

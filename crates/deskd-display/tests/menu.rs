@@ -1,3 +1,5 @@
+use std::fs;
+
 use deskd_display::DisplayMenu;
 use deskd_testing::Desk;
 use deskd_ui::gdk::Key;
@@ -109,6 +111,31 @@ fn displays() {
     desk.open("display");
     desk.tap(Key::o);
     desk.wait("the reason", || desk.shows("Undone: No such mode"));
+
+    // A rule can also be for a port.
+    fs::remove_file(desk.folder.path().join("refuse")).unwrap();
+    desk.write(
+        ".config/deskd/display.toml",
+        "[DP-1]\nposition = \"auto-up\"\n",
+    );
+    desk.host.reload_all();
+    desk.open("display");
+    desk.go_to("Display");
+    desk.tap(Key::Right);
+    assert!(desk.shows("Maker DP-1") && desk.shows("Reset to defaults"));
+    desk.go_to("Position");
+    assert_eq!(desk.selected(), "Position Above ‹ ›");
+    desk.tap(Key::r);
+    desk.wait("the question", || desk.shows("Undone in"));
+    let trial: Value = serde_json::from_str(&desk.read("trial")).unwrap();
+    assert_eq!(trial["key"], "DP-1");
+    desk.enter();
+    desk.wait("the end", || {
+        desk.shows("Undone") && !desk.shows("Undone in")
+    });
+    let rule = "[\"desc:Maker DP-1\"]\nposition = \"auto-left\"\n";
+    desk.write(".config/deskd/display.toml", rule);
+    desk.host.reload_all();
 
     // Changed in the file while it is open.
     desk.compositor.commands();

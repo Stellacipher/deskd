@@ -197,6 +197,26 @@ fn items() {
     assert_eq!(log(), ["cancelled"]);
     assert!(desk.host.current().is_some());
 
+    // Closing the item, or opening another, is an answer as well.
+    for key in [Key::Return, Key::Left] {
+        desk.go_to("BEE");
+        menu.ask("dog", false);
+        desk.go_to("DOG");
+        desk.tap(key);
+        assert_eq!(log(), ["cancelled"], "{key:?}");
+        assert!(!desk.shows("Which name?"));
+        assert_eq!(menu.items().opened(), None);
+        assert_eq!(desk.selected(), "• DOG pet");
+    }
+    menu.ask("dog", false);
+    desk.go_to("BEE");
+    desk.enter();
+    assert_eq!(log(), ["cancelled"]);
+    assert_eq!(menu.items().opened().as_deref(), Some("bee"));
+    desk.go_to("BEE");
+    desk.enter();
+    assert_eq!(log(), Vec::<String>::new());
+
     // The last details scroll into view.
     menu.show(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]);
     desk.go_to("K");

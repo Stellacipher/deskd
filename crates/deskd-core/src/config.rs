@@ -1,7 +1,10 @@
 //! Reading and changing TOML settings.
 
+use std::io::Write;
 use std::ops::Range;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{fmt, fs, io};
 
 use serde::de::DeserializeOwned;
@@ -139,6 +142,7 @@ fn change(path: &Path, changes: Vec<(Vec<&str>, &str, &Change)>) -> Result<(), C
                 .ok_or_else(|| ConfigError::new(path, format!("{table} should be a table")))?;
         }
         match change {
+            Change::Remove if has_comment_above(keys, key) => empty(keys, key),
             Change::Remove => {
                 keys.remove(key);
             }
@@ -147,11 +151,58 @@ fn change(path: &Path, changes: Vec<(Vec<&str>, &str, &Change)>) -> Result<(), C
                 if let Some(old) = keys.get(key).and_then(Item::as_value) {
                     *value.decor_mut() = old.decor().clone(); // the comment behind it
                 }
-                keys.insert(key, Item::Value(value));
+                match keys.get_mut(key) {
+                    // Inserting it again would drop the comment above it.
+                    Some(old) => *old = Item::Value(value),
+                    None => {
+                        keys.insert(key, Item::Value(value));
+                    }
+                }
             }
         }
     }
-    write_atomic(path, &document.to_string()).map_err(|error| ConfigError::new(path, error))
+    let text = without_emptied(&document.to_string());
+    write_atomic(path, &text).map_err(|error| ConfigError::new(path, error))
+}
+
+/// Stands for what gets removed, until only the comments above it are left.
+const EMPTIED: &str = "deskd-removes-this";
+
+fn has_comment_above(keys: &dyn TableLike, key: &str) -> bool {
+    let decor = match keys.get(key) {
+        Some(Item::Table(table)) => Some(table.decor()),
+        // What is on a line of its own, unlike the keys of an inline table.
+        Some(Item::Value(_)) => keys.key(key).map(|key| key.leaf_decor()),
+        _ => None,
+    };
+    let above = decor.and_then(|decor| decor.prefix()?.as_str());
+    above.is_some_and(|above| above.contains('#'))
+}
+
+/// Mark a key or a table for `without_emptied`. The comment above it can be about more,
+/// such as the whole file.
+fn empty(keys: &mut dyn TableLike, key: &str) {
+    match keys.get_mut(key) {
+        Some(Item::Table(table)) => {
+            table.clear();
+            table.set_implicit(false);
+            table.insert(EMPTIED, Item::Value(true.into()));
+        }
+        Some(item) => *item = Item::Value(EMPTIED.into()),
+        None => {}
+    }
+}
+
+fn without_emptied(text: &str) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if !line.contains(EMPTIED) {
+            lines.push(line);
+        } else if line.starts_with(EMPTIED) {
+            lines.pop(); // the table's own line
+        }
+    }
+    lines.concat()
 }
 
 fn has_table<'a>(table: &dyn TableLike, mut names: impl Iterator<Item = &'a str>) -> bool {
@@ -162,17 +213,55 @@ fn has_table<'a>(table: &dyn TableLike, mut names: impl Iterator<Item = &'a str>
     inner.is_some_and(|inner| has_table(inner, names))
 }
 
-/// Replace a file in one step, so that nobody reads half of it.
+/// Replace a file in one step, so that nobody reads half of it. It keeps its permissions.
 pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    // Settings are often links into a dotfiles repo. Those should stay links.
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let path = behind_links(path)?;
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
+    // A name of its own, as deskd's programs can write the same file at once.
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let mut part = path.clone().into_os_string();
-    part.push(".tmp");
-    fs::write(&part, text)?;
-    fs::rename(&part, &path)
+    part.push(format!(".{}-{count}.tmp", std::process::id()));
+    let part = PathBuf::from(part);
+    let written = write_like(&path, &part, text).and_then(|()| fs::rename(&part, &path));
+    if written.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    written
+}
+
+/// Write a new file with the permissions of another, if that exists.
+fn write_like(old: &Path, new: &Path, text: &str) -> io::Result<()> {
+    let permissions = match fs::metadata(old) {
+        Ok(old) => Some(old.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    if let Some(permissions) = &permissions {
+        options.mode(permissions.mode() & 0o777); // never readable by more, even briefly
+    }
+    let mut file = options.open(new)?;
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions)?;
+    }
+    file.write_all(text.as_bytes())
+}
+
+/// The file that links lead to, even if it doesn't exist yet. Settings are often links
+/// into a dotfiles repo, and should stay links.
+fn behind_links(path: &Path) -> io::Result<PathBuf> {
+    let mut path = path.to_owned();
+    for _ in 0..40 {
+        let Ok(target) = fs::read_link(&path) else {
+            return Ok(path);
+        };
+        path = path.parent().unwrap_or(Path::new("")).join(target);
+    }
+    Err(io::Error::other("its links lead in a circle"))
 }
 
 #[cfg(test)]
@@ -240,6 +329,48 @@ mod tests {
     }
 
     #[test]
+    fn edit_keeps_comments_above_what_changes() {
+        let (_folder, path) =
+            sample("# mine\n\n# why a\na = 1 # behind\n\n# t\n[t]\n# why b\nb = 2\n");
+        let set = |table, key| (table, key, Change::Set(9.into()));
+        edit(&path, &[set("", "a"), set("t", "b")]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# mine\n\n# why a\na = 9 # behind\n\n# t\n[t]\n# why b\nb = 9\n"
+        );
+    }
+
+    #[test]
+    fn remove_keeps_comments_above() {
+        let remove = |table, key| (table, key, Change::Remove);
+        let after = |text: &str, change| {
+            let (_folder, path) = sample(text);
+            edit(&path, &[change]).unwrap();
+            fs::read_to_string(&path).unwrap()
+        };
+        assert_eq!(
+            after("# top\na = [\n  1,\n]\nb = 2\n", remove("", "a")),
+            "# top\nb = 2\n"
+        );
+        assert_eq!(
+            after("[t]\n# last\na = 1 # x\n", remove("t", "a")),
+            "[t]\n# last\n"
+        );
+        // A whole table, with those in it.
+        assert_eq!(
+            after(
+                "# top\n[t]\na = 1\n[t.u]\nb = 1\n\n[v]\nc = 1\n",
+                remove("", "t")
+            ),
+            "# top\n\n[v]\nc = 1\n"
+        );
+        assert_eq!(
+            after("# top\nt = { a = 1, b = 2 }\n", remove("t", "a")),
+            "# top\nt = { b = 2 }\n"
+        );
+    }
+
+    #[test]
     fn edit_creates_file_folder_and_table() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("new/sample.toml");
@@ -294,6 +425,53 @@ mod tests {
         let (_folder, path) = sample("t = 1\n");
         assert!(edit(&path, &[("t", "a", Change::Set(1.into()))]).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "t = 1\n");
+    }
+
+    #[test]
+    fn write_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        for mode in [0o600, 0o664] {
+            let (_folder, path) = sample("old");
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            write_atomic(&path, "new").unwrap();
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                mode
+            );
+        }
+    }
+
+    #[test]
+    fn write_goes_through_links_to_nothing() {
+        use std::os::unix::fs::symlink;
+        let folder = tempfile::tempdir().unwrap();
+        let link = folder.path().join("link.toml");
+        symlink("next.toml", &link).unwrap();
+        symlink("new/sample.toml", folder.path().join("next.toml")).unwrap();
+        write_atomic(&link, "new").unwrap();
+        assert!(link.is_symlink() && folder.path().join("next.toml").is_symlink());
+        let written = fs::read_to_string(folder.path().join("new/sample.toml"));
+        assert_eq!(written.unwrap(), "new");
+
+        let circle = folder.path().join("circle");
+        symlink("circle", &circle).unwrap();
+        assert!(write_atomic(&circle, "new").is_err());
+        assert!(circle.is_symlink());
+    }
+
+    #[test]
+    fn writers_do_not_disturb_each_other() {
+        let (folder, path) = sample("old");
+        let write = |text: &'static str| {
+            let path = path.clone();
+            move || (0..200).try_for_each(|_| write_atomic(&path, text))
+        };
+        let other = std::thread::spawn(write("aaaa"));
+        write("bb")().unwrap();
+        other.join().unwrap().unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text == "aaaa" || text == "bb", "{text}");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]

@@ -62,7 +62,8 @@ pub trait Owner: 'static {
     fn opens(&self, _key: &str) -> bool {
         true
     }
-    /// Esc was pressed during a question. It stays until the items are closed.
+    /// A question was left without an answer: by Esc, or by closing its item. After Esc it
+    /// stays until the items are closed.
     fn cancelled(&self);
 }
 
@@ -238,19 +239,18 @@ impl Items {
             })
         };
         let toggle = act(|items, key, _| {
-            if items.opened().as_deref() == Some(key) {
-                items.close();
-            } else {
+            let is_open = items.opened().as_deref() == Some(key);
+            items.leave();
+            if !is_open {
                 items.open(key);
             }
         });
         let uses = Uses {
             activate: Some(Box::new(move || toggle(0))),
             adjust: Some(act(|items, key, by| {
+                items.leave();
                 if by > 0 {
                     items.open(key);
-                } else {
-                    items.close();
                 }
             })),
             has_buttons: false,
@@ -328,6 +328,16 @@ impl Items {
             self.mark(first.key());
         }
         self.show_details(&entry);
+    }
+
+    /// Close the open item. If it shows a question, that counts as Esc.
+    fn leave(&self) {
+        if self.is_asking()
+            && let Some(owner) = self.owner.upgrade()
+        {
+            owner.cancelled();
+        }
+        self.close();
     }
 
     pub fn close(&self) {

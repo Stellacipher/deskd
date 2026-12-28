@@ -291,7 +291,7 @@ impl DisplayMenu {
         };
         let monitors = self.monitors.borrow().clone();
         let rules = self.rules.borrow();
-        let saved = rules.get(&monitor.key(&monitors));
+        let saved = rules.get(&monitor.rule_key(&monitors, &rules));
         let now = monitor.state(&monitors, saved);
         let draft = self.draft.borrow().clone().unwrap_or_else(|| now.clone());
 
@@ -367,7 +367,7 @@ impl DisplayMenu {
             return;
         }
         let trial = Trial {
-            key: monitor.key(&self.monitors.borrow()),
+            key: monitor.rule_key(&self.monitors.borrow(), &self.rules.borrow()),
             name: monitor.name,
             old: self.now.borrow().clone(),
             new,

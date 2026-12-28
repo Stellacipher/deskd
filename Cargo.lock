@@ -204,6 +204,7 @@ dependencies = [
  "deskd-core",
  "rustix",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

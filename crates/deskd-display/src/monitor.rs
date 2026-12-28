@@ -6,7 +6,7 @@ use deskd_core::hypr::Hypr;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::rule::{Mode, Position, Rotation, Rule, Scale, Vrr};
+use crate::rule::{Mode, Position, Rotation, Rule, Rules, Scale, Vrr};
 
 const SCALES: [f64; 5] = [1.0, 1.25, 1.5, 1.6, 2.0];
 
@@ -57,6 +57,17 @@ impl Monitor {
             self.name.clone()
         } else {
             format!("desc:{}", self.description)
+        }
+    }
+
+    /// What its rule is saved as. One by hand can be for the port, but one for the
+    /// description counts for more.
+    pub fn rule_key(&self, all: &[Self], rules: &Rules) -> String {
+        let key = self.key(all);
+        if !rules.contains_key(&key) && rules.contains_key(&self.name) {
+            self.name.clone()
+        } else {
+            key
         }
     }
 
@@ -371,6 +382,15 @@ mod tests {
         let (a, b) = (monitor("DP-1", 1, same.clone()), monitor("DP-2", 2, same));
         assert_eq!(a.key(&[a.clone(), b]), "DP-1");
         assert_eq!(a.key(std::slice::from_ref(&a)), "desc:Same");
+        let rules = |keys: &[&str]| {
+            keys.iter()
+                .map(|key| (key.to_string(), Rule::default()))
+                .collect()
+        };
+        let key = |keys| a.rule_key(std::slice::from_ref(&a), &rules(keys));
+        assert_eq!(key(&[]), "desc:Same");
+        assert_eq!(key(&["DP-1"]), "DP-1");
+        assert_eq!(key(&["DP-1", "desc:Same"]), "desc:Same");
         let nameless = one(json!({"description": ""}));
         assert_eq!(nameless.key(std::slice::from_ref(&nameless)), "eDP-1");
     }

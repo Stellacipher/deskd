@@ -9,10 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use deskd_core::hypr::Hypr;
+use deskd_core::hypr::{Bar, Hypr};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, Signal, kill_process};
-use serde_json::Value;
 
 /// Hyprland's events after which there may be a fullscreen window, or none any more.
 /// deskd sends "custom" when the reveal is turned on or off.
@@ -33,7 +32,7 @@ const LOOK: Timespec = Timespec {
 };
 
 /// How close to the top edge the pointer must get.
-const EDGE: i64 = 2;
+const EDGE: i32 = 2;
 /// How long Waybar may take to follow a signal. Another one would undo the first.
 const PATIENCE: Duration = Duration::from_millis(500);
 
@@ -44,9 +43,9 @@ struct Situation {
     /// Whether the pointer may bring the bar back.
     reveal: bool,
     visible: bool,
-    pointer: i64,
+    pointer: i32,
     /// The bar's lower end.
-    bottom: i64,
+    bottom: i32,
 }
 
 fn should_show(now: Situation) -> bool {
@@ -85,34 +84,6 @@ impl Signals {
     }
 }
 
-#[derive(Debug, PartialEq)]
-struct Bar {
-    pid: i32,
-    visible: bool,
-    bottom: i64,
-}
-
-/// Find Waybar among Hyprland's layers. It hides by moving below the windows, to
-/// level 0 or 1.
-fn find_bar(layers: &Value) -> Option<Bar> {
-    let monitors = layers.as_object()?.values();
-    let levels = monitors
-        .filter_map(|monitor| monitor["levels"].as_object())
-        .flatten();
-    let bars = levels.flat_map(|(level, layers)| {
-        let layers = layers.as_array().into_iter().flatten();
-        layers
-            .filter(|layer| layer["namespace"] == "waybar")
-            .map(move |layer| (level, layer))
-    });
-    let (level, bar) = bars.last()?;
-    Some(Bar {
-        pid: bar["pid"].as_i64()?.try_into().ok()?,
-        visible: level.as_str() > "1",
-        bottom: bar["y"].as_i64()? + bar["h"].as_i64()?,
-    })
-}
-
 /// Turn the reveal on or off. Without it, the bar stays hidden until the window leaves
 /// fullscreen.
 pub fn set_reveal(hypr: Option<&Hypr>, on: bool) {
@@ -144,26 +115,18 @@ fn follow(hypr: &Hypr) -> io::Result<()> {
     loop {
         let reveal = REVEAL.load(Ordering::Relaxed);
         let mut look = false;
-        if let Some(bar) = find_bar(&hypr.query("layers")?) {
-            let pointer = if fullscreen && reveal {
-                pointer(hypr)?
-            } else {
-                0
-            };
-            let Bar {
-                visible, bottom, ..
-            } = bar;
+        if let Some((bar, pointer)) = look_at_bar(hypr)? {
             let wanted = should_show(Situation {
                 fullscreen,
                 reveal,
-                visible,
+                visible: bar.visible,
                 pointer,
-                bottom,
+                bottom: bar.bottom,
             });
-            if signals.needed(visible, wanted, Instant::now()) {
+            if signals.needed(bar.visible, wanted, Instant::now()) {
                 toggle(bar.pid);
             }
-            look = wanted != visible || (fullscreen && reveal);
+            look = wanted != bar.visible || (fullscreen && reveal);
         }
         let mut wait = [PollFd::new(&events, PollFlags::IN)];
         let ready = rustix::io::retry_on_intr(|| poll(&mut wait, look.then_some(&LOOK)))?;
@@ -181,11 +144,26 @@ fn is_fullscreen(hypr: &Hypr) -> io::Result<bool> {
     Ok(hypr.query("activeworkspace")?["hasfullscreen"] == true)
 }
 
-fn pointer(hypr: &Hypr) -> io::Result<i64> {
+/// The bar on the screen that has the pointer, or else on any, and the pointer's place.
+/// Both are measured from the top of that screen.
+fn look_at_bar(hypr: &Hypr) -> io::Result<Option<(Bar, i32)>> {
+    let (layers, mut screens) = (hypr.query("layers")?, hypr.screens()?);
     let position = hypr.query("cursorpos")?;
-    position["y"]
-        .as_i64()
-        .ok_or_else(|| io::Error::other("no pointer position"))
+    let at = |key: &str| i32::try_from(position[key].as_i64()?).ok();
+    let (Some(x), Some(y)) = (at("x"), at("y")) else {
+        return Err(io::Error::other("no pointer position"));
+    };
+    screens.sort_by_key(|screen| !screen.contains(x, y));
+    Ok(screens.iter().find_map(|screen| {
+        let mut bar = Bar::on(&layers, &screen.name)?;
+        bar.bottom -= screen.y;
+        let pointer = if screen.contains(x, y) {
+            y - screen.y
+        } else {
+            i32::MAX
+        };
+        Some((bar, pointer))
+    }))
 }
 
 /// Returns whether an event of interest came, or None once Hyprland is gone.
@@ -306,22 +284,70 @@ mod tests {
         assert!(signals.needed(false, true, now + Duration::from_millis(700)));
     }
 
+    /// A bar's process that counts its signals, on a screen below another.
     #[test]
-    fn finds_the_bar_and_whether_it_shows() {
-        let layers = |level: &str| {
-            serde_json::json!({"M": {"levels": {"0": [], level: [
-                {"namespace": "other", "pid": 1, "y": 0, "h": 5},
-                {"namespace": "waybar", "pid": 42, "y": 2, "h": 27}]}}})
-        };
-        let bar = |visible| {
-            Some(Bar {
-                pid: 42,
-                visible,
-                bottom: 29,
-            })
-        };
-        assert_eq!(find_bar(&layers("3")), bar(true));
-        assert_eq!(find_bar(&layers("1")), bar(false));
-        assert_eq!(find_bar(&serde_json::json!({"M": {"levels": {}}})), None);
+    fn reveals_at_the_edge_of_a_lower_screen() {
+        use std::io::Write;
+        use std::os::unix::net::UnixListener;
+        use std::process::{Command, Stdio};
+        use std::sync::atomic::AtomicI64;
+        static POINTER: AtomicI64 = AtomicI64::new(1300);
+
+        let folder = tempfile::tempdir().unwrap();
+        let count = folder.path().join("count");
+        let script =
+            "trap 'printf x >>\"$0\"' USR1; echo ready; while read -t 9 a || :; do :; done";
+        let mut bar = Command::new("bash")
+            .args(["-c", script])
+            .arg(&count)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = [0; 6];
+        bar.stdout.as_mut().unwrap().read_exact(&mut ready).unwrap();
+        let events = UnixListener::bind(folder.path().join(".socket2.sock")).unwrap();
+        let listener = UnixListener::bind(folder.path().join(".socket.sock")).unwrap();
+        let pid = bar.id();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().map_while(Result::ok) {
+                let mut buffer = [0; 99];
+                let length = stream.read(&mut buffer).unwrap();
+                let layer = |y: i64| {
+                    serde_json::json!({"levels": {"1": [
+                        {"namespace": "waybar", "pid": pid, "y": y, "h": 27}]}})
+                };
+                let screen = |name: &str, y: i64| {
+                    serde_json::json!({"name": name, "focused": y > 0, "x": 0, "y": y,
+                        "width": 1280, "height": 800, "scale": 1.0, "transform": 0})
+                };
+                let reply = match &buffer[..length] {
+                    b"j/layers" => serde_json::json!({"A": layer(2), "B": layer(802)}),
+                    b"j/activeworkspace" => serde_json::json!({"hasfullscreen": true}),
+                    b"j/cursorpos" => {
+                        serde_json::json!({"x": 5, "y": POINTER.load(Ordering::Relaxed)})
+                    }
+                    _ => serde_json::json!([screen("A", 0), screen("B", 800)]),
+                };
+                stream.write_all(reply.to_string().as_bytes()).unwrap();
+            }
+        });
+        let hypr = Hypr::at(folder.path().to_owned());
+        let follower = thread::spawn(move || follow(&hypr));
+        let (connection, _) = events.accept().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let early = count.exists();
+        POINTER.store(801, Ordering::Relaxed);
+        let start = Instant::now();
+        while !count.exists() && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let revealed = count.exists();
+        drop(connection);
+        follower.join().unwrap().unwrap();
+        bar.kill().unwrap();
+        bar.wait().unwrap();
+        assert!(!early, "the pointer was in the middle");
+        assert!(revealed, "the pointer was at the edge");
     }
 }
