@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Build deskd, install it for this user, take over old settings and start it.
+# Build deskd, install it for this user, bring its settings up to date and start it.
 # Running it again updates it.
 #
 # Usage: install.sh [--system]
-#   --system  first install the packages it needs, with sudo and dnf
+#   --system  first install the packages it needs and what updates need as root, with
+#             sudo and dnf
 set -euo pipefail
 
 if (($# > 1)) || [[ -n ${1:-} && $1 != --system ]]; then
@@ -30,7 +31,17 @@ if [[ ${1:-} == --system ]]; then
     log "Packages"
     sudo dnf install -y --skip-unavailable gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel \
         SwayNotificationCenter libnotify playerctl brightnessctl wireplumber \
-        pulseaudio-utils curl alacritty ncdu clamav
+        pulseaudio-utils curl alacritty rofi ncdu clamav dnf5-plugin-automatic
+
+    log "What the updates menu needs as root"
+    sudo install -D -m 0755 system/update-holds /usr/local/libexec/update-holds
+    sudo install -D -m 0644 system/automatic-updates.conf \
+        /etc/systemd/system/dnf5-automatic.service.d/automatic-updates.conf
+    # The menu switches automatic updates on, not this.
+    if [[ ! -e /etc/dnf/automatic.conf ]]; then
+        sudo install -D -m 0644 system/dnf-automatic.conf /etc/dnf/automatic.conf
+    fi
+    sudo systemctl daemon-reload
 fi
 
 log "What deskd needs"
@@ -39,40 +50,54 @@ command -v cc >/dev/null && pkg-config --exists gtk4 gtk4-layer-shell-0 ||
     fail "A C compiler or GTK's build files are missing; run: $0 --system"
 missing=()
 for program in pkexec playerctl swaync-client wpctl pactl brightnessctl notify-send \
-    curl setpriv alacritty dnf5 flatpak ncdu clamscan; do
+    curl setpriv dnf5 flatpak ncdu clamscan; do
     command -v "$program" >/dev/null || missing+=("$program")
 done
 if ((${#missing[@]})); then
     note "Some menus or keys won't work without: ${missing[*]}"
 fi
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+# The apps that menus open unless config.toml names others.
+for app in "terminal alacritty" "launcher rofi"; do
+    read -r key program <<<"$app"
+    if ! command -v "$program" >/dev/null &&
+        ! grep -qsE "^ *$key *=" "$CONFIG/deskd/config.toml"; then
+        note "$program is missing; to use another $key, see [apps] in the README"
+    fi
+done
 if [[ ! -x /usr/local/libexec/update-holds ]]; then
-    note "Updates can't be installed from the menu without update-holds;"
-    note "the dotfiles' bootstrap.sh --system installs it"
+    note "Updates can't be installed from the menu yet; run: $0 --system"
 fi
 
 log "Building and installing"
 cargo install --path crates/deskd --locked --root "$HOME/.cargo"
 
 log "Services"
-for unit in "$UNIT" "$BATTERY.service" "$BATTERY.timer"; do
+# battery-log.timer is only installed: the battery usage menu switches it on.
+for unit in "$UNIT" "$BATTERY.service" "$BATTERY.timer" battery-log.service battery-log.timer \
+    update-notify.path update-notify.service; do
     install -D -m 0644 "systemd/$unit" "$HOME/.local/share/systemd/user/$unit"
 done
 systemctl --user daemon-reload
-if grep -qsF "$UNIT" "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua"; then
+if grep -qsF "$UNIT" "$CONFIG/hypr/hyprland.lua"; then
     note "hyprland.lua starts it at login"
 else
     systemctl --user enable "$UNIT"
 fi
 systemctl --user enable "$BATTERY.timer"
 systemctl --user restart "$BATTERY.timer" # does nothing without a battery
+if command -v dnf5 >/dev/null; then
+    systemctl --user enable update-notify.service
+    systemctl --user enable --now update-notify.path
+fi
 
 log "Settings"
 # The old one would complain about settings that it doesn't know yet.
 systemctl --user stop "$UNIT" 2>/dev/null || true
-"$DESKD" import | sed 's/^/    /' || note "Old settings weren't taken over"
+"$DESKD" config migrate | sed 's/^/    /' || note "Old settings weren't brought up to date"
 "$DESKD" config check || note "Fix these; until then deskd uses defaults for them"
 
-hooks=${XDG_CONFIG_HOME:-$HOME/.config}/deskd/hooks/theme.d
+hooks=$CONFIG/deskd/hooks/theme.d
 unused=()
 for example in examples/hooks/theme.d/*; do
     [[ -e $hooks/${example##*/} ]] || unused+=("${example##*/}")

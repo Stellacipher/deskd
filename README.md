@@ -1,8 +1,7 @@
 # deskd
 
-The menus, bar fields and background jobs of a Hyprland desktop as one Rust program. It
-replaces a set of Python and Bash scripts. See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md)
-and the [trial's results](docs/trial-results.md).
+The menus, bar fields and background jobs of a Hyprland desktop as one Rust program.
+See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md) and the [trial's results](docs/trial-results.md).
 
 ## Install
 
@@ -11,12 +10,12 @@ scripts/install.sh           # with --system it first installs the packages it n
 deskd toggle control
 ```
 
-This builds deskd into `~/.cargo/bin`, installs its systemd units, takes over old settings and
-starts it. Run it again to update. Rust has to be there already, from rustup. The dotfiles'
-`bootstrap.sh` runs it too, and enables the units for the battery log and updates.
+This builds deskd into `~/.cargo/bin`, installs its systemd units and starts it. Run it again
+to update. Rust has to be there already, from rustup. `--system` also installs what the
+updates menu needs as root: `/usr/local/libexec/update-holds`, and settings for
+`dnf5-automatic`, which stays off until the menu switches it on.
 
-The daemon takes over the old scripts' settings when it starts; `deskd import` does the
-same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
+For Hyprland deskd writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
 `~/.local/state/deskd/hypr`, which Hyprland's Lua configuration has to read.
 
 ## Menus
@@ -44,18 +43,22 @@ same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf`
 | `deskd wallpaper repair` | before hyprpaper starts |
 | `deskd media raise`, `deskd notifications` | clicks in the bar |
 | `deskd lock weather\|now-playing` | hyprlock |
-| `deskd run battery-log` | a systemd timer, every minute |
+| `deskd run battery-log` | `battery-log.timer`, every minute, if the `usage` menu switched it on |
 | `deskd run battery-warn [--dry-run]` | `deskd-battery.timer`, every minute |
-| `deskd run update-notify` | a systemd unit, after automatic updates |
+| `deskd run update-notify` | `update-notify.path`, after automatic updates |
 | `deskd battery-report [DAYS]` | which programs used the battery |
-| `deskd config check`, `deskd import` | settings |
+| `deskd config check`, `deskd config migrate` | mistakes in settings, and settings of an older deskd |
 
 They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `swaync-client`, `wpctl`, `pactl`,
 `brightnessctl`, `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need
-`alacritty`, `dnf5`, `flatpak`, `ncdu`, `clamscan` or a power profile service.
+a terminal, `dnf5`, `flatpak`, `ncdu`, `clamscan` or a power profile service.
 
 `deskd-battery.timer` warns when the battery is down to 20, 15, 10 and 5%, and suspends at 2%.
 It doesn't need the daemon, so that no problem with the menus can stop the suspend.
+
+deskd doesn't record which programs use the battery until you switch on "Record battery
+usage" in the `usage` menu, under Power. The log stays in `~/.local/state/battery-log`.
+
 Notifications go to whichever program shows them on the desktop. Only the bell in the bar and
 the notification panel need swaync.
 
@@ -73,6 +76,9 @@ defaults. `deskd config check` names mistakes.
 location = ""         # a city or airport code; empty: guessed from the IP address
 [bar]
 over_fullscreen = true  # the pointer at the top edge shows the bar
+[apps]
+terminal = ["alacritty", "-e"]  # what comes before a command: ["foot"], ["kitty"]
+launcher = ["rofi", "-show", "combi", "-combi-modes", "drun#run", "-modes", "combi"]
 ```
 
 ```toml

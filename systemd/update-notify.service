@@ -1,0 +1,15 @@
+[Unit]
+Description=Notify about the last automatic update
+# At login it runs once notifications can be shown. If that is too early, a later result or
+# login tells about it.
+After=graphical-session.target swaync.service
+# Several results can arrive within seconds. Reaching the start limit would also
+# stop update-notify.path until the next login.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=%h/.cargo/bin/deskd run update-notify
+
+[Install]
+WantedBy=graphical-session.target swaync.service

@@ -3,7 +3,7 @@
 //!
 //! A held package is skipped by manual and automatic updates until it is released. dnf
 //! holds are versionlock entries, and Flatpak holds are masks. What needs root goes
-//! through /usr/local/libexec/update-holds, which bootstrap.sh installs.
+//! through system/update-holds, which `install.sh --system` puts in /usr/local/libexec.
 
 mod install;
 mod menu;

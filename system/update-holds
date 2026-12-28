@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Root helper for the updates menu (deskd-updates). `install.sh --system` puts it in
+# /usr/local/libexec, and it runs through pkexec.
+#
+# Reads "ACTION SOURCE KEY" arguments in threes:
+#   hold|release  dnf NAME
+#   hold|release  flatpak REF
+#   install       dnf NAME
+# Holds and releases come first. If one fails, nothing is installed and the
+# exit status is 90; otherwise it is the status of the dnf upgrade.
+
+set -u
+export PATH=/usr/sbin:/usr/bin LC_ALL=C
+
+die() { echo "update-holds: $1" >&2; exit 90; }
+
+hold_dnf=() release_dnf=() hold_flatpak=() release_flatpak=() install_dnf=()
+
+(( $# > 0 && $# % 3 == 0 )) || die "expected ACTION SOURCE KEY"
+while (( $# > 0 )); do
+    case $2 in
+        dnf) [[ $3 =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*$ ]] || die "bad package name: $3" ;;
+        flatpak) [[ $3 =~ ^(app|runtime)(/[A-Za-z0-9_][A-Za-z0-9._-]*){3}$ ]] || die "bad ref: $3" ;;
+    esac
+    case "$1 $2" in
+        "hold dnf") hold_dnf+=("$3") ;;
+        "release dnf") release_dnf+=("$3") ;;
+        "hold flatpak") hold_flatpak+=("$3") ;;
+        "release flatpak") release_flatpak+=("$3") ;;
+        "install dnf") install_dnf+=("$3") ;;
+        *) die "unknown action: $1 $2" ;;
+    esac
+    shift 3
+done
+
+if (( ${#release_dnf[@]} > 0 )); then
+    dnf5 versionlock delete "${release_dnf[@]}" || die "could not release dnf packages"
+fi
+if (( ${#hold_dnf[@]} > 0 )); then
+    dnf5 versionlock add "${hold_dnf[@]}" || die "could not hold dnf packages"
+fi
+for ref in "${release_flatpak[@]}"; do
+    flatpak mask --system --remove "$ref" || die "could not release $ref"
+done
+for ref in "${hold_flatpak[@]}"; do
+    flatpak mask --system "$ref" || die "could not hold $ref"
+done
+
+(( ${#install_dnf[@]} > 0 )) || exit 0
+
+# A system service, so that logging out does not interrupt the install.
+exec systemd-run --quiet --wait --collect --unit=dnf-manual-update.service \
+    /usr/bin/dnf5 upgrade -y "${install_dnf[@]}"

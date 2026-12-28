@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for automatic update results
+
+[Path]
+PathChanged=/etc/motd.d/dnf5-automatic
+PathChanged=/var/lib/automatic-updates/flatpak.log
+
+[Install]
+WantedBy=default.target

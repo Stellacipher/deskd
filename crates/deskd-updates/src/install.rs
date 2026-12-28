@@ -73,7 +73,7 @@ impl<P: Programs> Updates<P> {
         if !as_root.is_empty() {
             let helper = self.helper.to_string_lossy();
             if access(&self.helper, Access::EXEC_OK).is_err() {
-                let problem = format!("{helper} is missing. Run ./bootstrap.sh --system");
+                let problem = format!("{helper} is missing. Run scripts/install.sh --system");
                 self.notify("Updates", &problem, "critical");
                 return Ok(());
             }
@@ -251,8 +251,29 @@ mod tests {
     fn needs_its_helper() {
         let (_folder, mut updates) = updates();
         updates.helper = "/nope".into();
-        assert!(end(&updates, "install dnf aa").contains("bootstrap.sh --system"));
+        assert!(end(&updates, "install dnf aa").contains("scripts/install.sh --system"));
         assert!(ran(&updates).is_empty());
+    }
+
+    /// It runs as root, so it takes nothing but what `Step` gives it.
+    #[test]
+    fn the_helper_refuses_odd_words() {
+        let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/../../system/update-holds");
+        for words in [
+            &[][..],
+            &["install", "dnf"],
+            &["install", "dnf", "--setopt=x"],
+            &["install", "dnf", "a;b"],
+            &["install", "flatpak", "app/o.N/x/s"],
+            &["hold", "flatpak", "app/o.N"],
+            &["remove", "dnf", "a"],
+        ] {
+            let status = std::process::Command::new(helper)
+                .args(words)
+                .stderr(std::process::Stdio::null())
+                .status();
+            assert_eq!(status.unwrap().code(), Some(90), "{words:?}");
+        }
     }
 
     #[test]

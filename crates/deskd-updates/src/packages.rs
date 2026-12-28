@@ -13,7 +13,7 @@ use crate::programs::{Programs, Updates};
 /// The timer of automatic updates, and what it runs.
 pub const TIMER: &str = "dnf5-automatic.timer";
 const AUTOMATIC: &str = "dnf5-automatic.service";
-/// What update-holds installs with.
+/// What system/update-holds installs with.
 pub const MANUAL: &str = "dnf-manual-update.service";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -196,7 +196,7 @@ impl<P: Programs> Updates<P> {
         let held = self.held(Source::Dnf);
         if !held.is_empty() {
             // dnf leaves held packages out. disable_excludes brings them back, but also
-            // ignores the limits in system/repo-limits.repo, so take only held names.
+            // ignores the packages that a repo is limited to, so take only held names.
             let all = self.check_upgrade(&["--setopt=disable_excludes=*"])?;
             pending.extend(all.into_iter().filter(|(name, _)| held.contains(name)));
         }
