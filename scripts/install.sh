@@ -46,7 +46,7 @@ for app in "terminal alacritty" "launcher rofi"; do
         note "$program is missing; to use another $key, see [apps] in the README"
     fi
 done
-if command -v dnf5 >/dev/null && [[ ! -x /usr/local/libexec/update-holds ]]; then
+if command -v dnf5 >/dev/null && [[ ! -x /usr/local/libexec/deskd-updates ]]; then
     note "Updates can't be installed from the menu yet; run: scripts/install-updates.sh"
 fi
 

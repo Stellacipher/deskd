@@ -125,14 +125,14 @@ impl<P: Programs> Updates<P> {
         let count = number_before(text, " packages can be upgraded")
             .or_else(|| number_before(text, " new upgrades have been installed"));
         if text.contains("Transaction finished") || text.contains(installed) {
-            let transaction = self.last_transaction("dnf5 automatic", 0);
+            let update = self.last_update(0);
             let body = count.map_or("Updated automatically".into(), |count| {
                 format!("{count} updated automatically")
             });
             return Some(note(
                 "System updated",
                 body,
-                transaction.map_or(log, Detail::Dnf),
+                update.map_or(log, |(update, _)| Detail::System(update)),
             ));
         }
         Some(match count {
@@ -262,11 +262,11 @@ mod tests {
         updates.programs.say("history list", &history.to_string());
         let report = |text, time| report(&updates, DNF_RESULT, text, time);
         let text = "34 packages can be upgraded.\nTransaction finished.\n";
-        let note = "normal System updated 34 updated automatically details:dnf=11";
+        let note = "normal System updated 34 updated automatically details:system=11";
         assert_eq!(report(text, 100), [note]);
         assert!(report(text, 100).is_empty(), "told twice");
         let text = "dnf5-automatic: 23 new upgrades have been installed.\n";
-        let note = "normal System updated 23 updated automatically details:dnf=11";
+        let note = "normal System updated 23 updated automatically details:system=11";
         assert_eq!(report(text, 150), [note]);
         assert!(report("dnf5-automatic: No new upgrades available.\n", 160).is_empty());
         let text = "34 packages can be upgraded.\n";

@@ -72,9 +72,9 @@ fn updates() {
     assert_eq!(desk.host.current(), None);
     let command = desk.compositor.commands().join("\n");
     let steps = [
-        "'hold' 'dnf' 'bash'",
-        "'release' 'dnf' 'vim'",
-        "'install' 'dnf' 'vim'",
+        "'hold' 'system' 'bash'",
+        "'release' 'system' 'vim'",
+        "'install' 'system' 'vim'",
     ];
     for part in [
         "deskd' 'run' 'update-install'",

@@ -6,15 +6,15 @@ use std::{fmt, fs};
 
 use anyhow::Result;
 use jiff::Timestamp;
-use serde_json::Value;
 
 use crate::programs::{Programs, Updates};
 
 /// What a notification can show when it is clicked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Detail {
-    /// The changes of a dnf transaction.
-    Dnf(u64),
+    /// The packages that an update of the system changed, by its name in the package
+    /// manager's history.
+    System(String),
     /// The Flatpak changes in a log, by its file name.
     Flatpak(String),
     /// All of a log.
@@ -27,7 +27,7 @@ const DETAILS: &str = "details:";
 impl fmt::Display for Detail {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Dnf(id) => write!(f, "dnf={id}"),
+            Self::System(id) => write!(f, "system={id}"),
             Self::Flatpak(log) => write!(f, "flatpak={log}"),
             Self::Log(log) => write!(f, "log={log}"),
         }
@@ -45,7 +45,11 @@ pub fn decode(word: &str) -> Option<Vec<Detail>> {
     let details = word.strip_prefix(DETAILS)?.split(',').filter_map(|detail| {
         let (kind, value) = detail.split_once('=')?;
         match kind {
-            "dnf" => Some(Detail::Dnf(value.parse().ok()?)),
+            // Notifications from before other package managers were supported say dnf.
+            "system" | "dnf" => {
+                let is_number = value.parse::<u64>().is_ok();
+                is_number.then(|| Detail::System(value.to_owned()))
+            }
             // Only names of logs, not paths to elsewhere.
             _ if value.contains('/') || value.starts_with('.') => None,
             "flatpak" => Some(Detail::Flatpak(value.to_owned())),
@@ -61,7 +65,7 @@ pub type Past = (Option<Timestamp>, Vec<String>);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
-    Dnf,
+    System,
     Flatpak,
     Log,
 }
@@ -85,45 +89,6 @@ pub fn flatpak_changes(text: &str) -> Vec<String> {
 }
 
 impl<P: Programs> Updates<P> {
-    fn history(&self) -> Vec<Value> {
-        let text = self.text(&["dnf5", "history", "list", "--json"]);
-        let entries = text.and_then(|text| serde_json::from_str(&text).ok());
-        entries.unwrap_or_default()
-    }
-
-    /// The newest dnf transaction since then whose command has these words.
-    pub(crate) fn last_transaction(&self, command: &str, since: i64) -> Option<u64> {
-        let mut entries = self.history().into_iter();
-        entries.find_map(|entry| {
-            let is_it = entry["command_line"].as_str()?.contains(command)
-                && entry["start_time"].as_i64()? >= since;
-            is_it.then(|| entry["id"].as_u64())?
-        })
-    }
-
-    fn dnf_changes(&self, id: u64) -> Vec<String> {
-        let id = id.to_string();
-        let text = self.text(&["dnf5", "history", "info", &id, "--json"]);
-        let info: Option<Value> = text.and_then(|text| serde_json::from_str(&text).ok());
-        let info = info.unwrap_or_default();
-        let packages = info[0]["packages"].as_array().into_iter().flatten();
-        let changes = packages.filter_map(|package| {
-            let action = package["action"].as_str()?;
-            // As in cups-libs-1:2.4-3.fc45.i686
-            let mut parts = package["nevra"].as_str()?.rsplitn(3, '-');
-            let (release, version, name) = (parts.next()?, parts.next()?, parts.next()?);
-            let (release, arch) = release.rsplit_once('.')?;
-            let version = version.strip_prefix("0:").unwrap_or(version);
-            let note = match action {
-                "Replaced" => return None,
-                "Upgrade" => String::new(),
-                other => format!("  ({})", other.to_lowercase()),
-            };
-            Some(format!("{name}.{arch}  {version}-{release}{note}"))
-        });
-        changes.collect()
-    }
-
     /// The logs with the time of their last change, newest first.
     fn all_logs(&self) -> Vec<(SystemTime, PathBuf)> {
         let files = fs::read_dir(&self.logs).into_iter().flatten().flatten();
@@ -141,23 +106,15 @@ impl<P: Programs> Updates<P> {
         let time = |time: SystemTime| Timestamp::try_from(time).ok();
         let mut logs = self.all_logs().into_iter();
         match kind {
-            Kind::Dnf => {
-                let update = self.history().into_iter().find(|entry| {
-                    let line = entry["command_line"].as_str().unwrap_or_default();
-                    is_update(line)
-                });
-                let Some(update) = update else {
+            Kind::System => {
+                let Some((update, start)) = self.last_update(0) else {
                     return nothing("No updates recorded");
                 };
-                let mut changes = self.dnf_changes(update["id"].as_u64().unwrap_or_default());
+                let mut changes = self.changes(&update);
                 if changes.is_empty() {
                     changes.push("No package changes recorded".into());
                 }
-                let start = update["start_time"].as_i64();
-                (
-                    start.and_then(|start| Timestamp::from_second(start).ok()),
-                    changes,
-                )
+                (Timestamp::from_second(start).ok(), changes)
             }
             Kind::Flatpak => {
                 let found = logs.find_map(|(changed, log)| {
@@ -182,7 +139,7 @@ impl<P: Programs> Updates<P> {
         let mut lines = Vec::new();
         for detail in details {
             match detail {
-                Detail::Dnf(id) => lines.extend(self.dnf_changes(*id)),
+                Detail::System(id) => lines.extend(self.changes(id)),
                 Detail::Flatpak(log) | Detail::Log(log) => match read(&self.logs.join(log)) {
                     Err(error) => lines.push(format!("{log}: {error}")),
                     Ok(text) if matches!(detail, Detail::Log(_)) => {
@@ -204,15 +161,6 @@ fn read(log: &Path) -> Result<String> {
     Ok(String::from_utf8_lossy(&fs::read(log)?).into_owned())
 }
 
-/// Whether a command updated the system. system-upgrade doesn't count.
-fn is_update(command: &str) -> bool {
-    let words: Vec<&str> = command.split_whitespace().collect();
-    words.windows(2).any(|words| {
-        let program = words[0].rsplit('/').next().unwrap_or_default();
-        ["dnf", "dnf5"].contains(&program) && ["upgrade", "automatic"].contains(&words[1])
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -226,15 +174,17 @@ mod tests {
     #[test]
     fn details_are_one_word() {
         let details = [
-            Detail::Dnf(9),
+            Detail::System("9".into()),
             Detail::Flatpak("a-1.log".into()),
             Detail::Log("b.log".into()),
         ];
         let word = encode(&details);
-        assert_eq!(word, "details:dnf=9,flatpak=a-1.log,log=b.log");
+        assert_eq!(word, "details:system=9,flatpak=a-1.log,log=b.log");
         assert_eq!(decode(&word).unwrap(), details);
+        let old = [Detail::System("7".into())];
+        assert_eq!(decode("details:dnf=7").unwrap(), old);
         assert_eq!(decode("auto"), None);
-        let bad = decode("details:log=../x,log=/etc/passwd,log=..,dnf=x,nonsense");
+        let bad = decode("details:log=../x,log=/etc/passwd,log=..,system=x,nonsense");
         assert_eq!(bad, Some(vec![]));
     }
 
@@ -250,14 +200,14 @@ mod tests {
             .programs
             .say("history info 7", &packages.to_string());
         assert_eq!(
-            updates.lines(&[Detail::Dnf(7)]),
+            updates.lines(&[Detail::System("7".into())]),
             [
                 "cups-libs.i686  1:2.4-3.fc45",
                 "foo.noarch  1.0-1.fc45  (remove)"
             ]
         );
         let nothing = ["No package changes recorded"];
-        assert_eq!(updates.lines(&[Detail::Dnf(8)]), nothing);
+        assert_eq!(updates.lines(&[Detail::System("8".into())]), nothing);
         assert_eq!(updates.lines(&[]), nothing);
     }
 
@@ -278,7 +228,7 @@ mod tests {
     fn the_last_of_each_kind() {
         let (_folder, updates) = updates();
         for (kind, text) in [
-            (Kind::Dnf, "No updates recorded"),
+            (Kind::System, "No updates recorded"),
             (Kind::Flatpak, "No updates recorded"),
             (Kind::Log, "No logs yet"),
         ] {
@@ -313,7 +263,7 @@ mod tests {
             let time = Timestamp::from_second(time).ok();
             assert_eq!(updates.last(kind), (time, vec![line.to_owned()]));
         };
-        expect(Kind::Dnf, 800, "foo.noarch  1.0-1.fc45");
+        expect(Kind::System, 800, "foo.noarch  1.0-1.fc45");
         expect(Kind::Flatpak, 200, "o.New  s");
         expect(Kind::Log, 300, "error: no network");
     }

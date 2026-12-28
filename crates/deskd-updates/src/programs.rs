@@ -6,7 +6,11 @@ use std::process::{Command, Stdio};
 use std::{env, io};
 
 use anyhow::{Context, Result};
+use deskd_core::command::exists;
 use deskd_core::paths::Paths;
+
+use crate::manager::Manager;
+use crate::packages::Source;
 
 /// Runs programs. Tests have another one.
 pub trait Programs {
@@ -52,6 +56,10 @@ impl Programs for Real {
 #[derive(Clone)]
 pub struct Updates<P = Real> {
     pub programs: P,
+    /// None: this system has none that deskd knows.
+    pub manager: Option<Manager>,
+    /// What can be updated here.
+    pub sources: Vec<Source>,
     /// Of updates started from the menu, and copies of those of automatic ones.
     pub logs: PathBuf,
     /// The folder that notes which automatic updates were reported.
@@ -65,12 +73,19 @@ pub struct Updates<P = Real> {
 impl Updates {
     pub fn new(paths: &Paths) -> Self {
         let runtime = env::var_os("XDG_RUNTIME_DIR").map_or_else(env::temp_dir, PathBuf::from);
+        let manager = Manager::find(&paths.root, exists);
+        let sources = Source::ALL.into_iter().filter(|source| match source {
+            Source::System => manager.is_some(),
+            Source::Flatpak => exists("flatpak"),
+        });
         Self {
             programs: Real,
+            manager,
+            sources: sources.collect(),
             logs: paths.cache.join("updates"),
             state: paths.state.with_file_name(""),
             lock: runtime.join("updates-menu.lock"),
-            helper: "/usr/local/libexec/update-holds".into(),
+            helper: "/usr/local/libexec/deskd-updates".into(),
             root: paths.root.clone(),
         }
     }
@@ -142,6 +157,8 @@ pub mod tests {
         let path = folder.path();
         let updates = Updates {
             programs: Fake::default(),
+            manager: Some(Manager::Dnf),
+            sources: Source::ALL.to_vec(),
             logs: path.join("logs"),
             state: path.join("state"),
             lock: path.join("lock"),

@@ -6,36 +6,35 @@ use std::io;
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
-use serde_json::Value;
 
 use crate::programs::{Programs, Updates};
 
 /// The timer of automatic updates, and what it runs.
 pub const TIMER: &str = "dnf5-automatic.timer";
 const AUTOMATIC: &str = "dnf5-automatic.service";
-/// What system/update-holds installs with.
-pub const MANUAL: &str = "dnf-manual-update.service";
+/// What system/deskd-updates installs with.
+pub const MANUAL: &str = "deskd-update.service";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Source {
-    Dnf,
+    System,
     Flatpak,
 }
 
 impl Source {
-    pub const ALL: [Self; 2] = [Self::Dnf, Self::Flatpak];
+    pub const ALL: [Self; 2] = [Self::System, Self::Flatpak];
 
     /// Its name in commands.
     pub fn word(self) -> &'static str {
         match self {
-            Self::Dnf => "dnf",
+            Self::System => "system",
             Self::Flatpak => "flatpak",
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Dnf => "System",
+            Self::System => "System",
             Self::Flatpak => "Flatpak",
         }
     }
@@ -44,7 +43,7 @@ impl Source {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Package {
     pub source: Source,
-    /// The name of a dnf package, or a Flatpak ref.
+    /// The name of a package, or a Flatpak ref.
     pub key: String,
     pub label: String,
     pub held: bool,
@@ -139,7 +138,7 @@ pub fn plan(packages: &[Package], releasing: bool) -> Vec<Step> {
 }
 
 /// Names or refs, with the text to show.
-type Pending = BTreeMap<String, String>;
+pub type Pending = BTreeMap<String, String>;
 
 /// Held while an update runs.
 pub(crate) struct Lock(File);
@@ -158,49 +157,16 @@ impl<P: Programs> Updates<P> {
     }
 
     fn held(&self, source: Source) -> BTreeSet<String> {
-        let text = match source {
-            Source::Dnf => self.text(&["dnf5", "-q", "versionlock", "list"]),
-            Source::Flatpak => self.text(&["flatpak", "mask", "--system"]),
-        };
+        if source == Source::System {
+            return self.held_system();
+        }
+        let text = self.text(&["flatpak", "mask", "--system"]);
         let text = text.unwrap_or_default();
-        let lines = text.lines().filter_map(|line| match source {
-            Source::Dnf => line.strip_prefix("Package name: "),
-            Source::Flatpak => Some(line.trim()).filter(|line| {
-                let is_ref = line.starts_with("app/") || line.starts_with("runtime/");
-                is_ref && !line.contains(char::is_whitespace)
-            }),
+        let lines = text.lines().map(str::trim).filter(|line| {
+            let is_ref = line.starts_with("app/") || line.starts_with("runtime/");
+            is_ref && !line.contains(char::is_whitespace)
         });
         lines.map(str::to_owned).collect()
-    }
-
-    /// None: the check failed.
-    fn check_upgrade(&self, options: &[&str]) -> Option<Pending> {
-        let words = [&["dnf5", "-q"], options, &["check-upgrade", "--json"]].concat();
-        // 100 means that there are updates.
-        let text = self.programs.output(&words, &[0, 100])?;
-        if text.trim().is_empty() {
-            return Some(Pending::new());
-        }
-        let found: Value = serde_json::from_str(&text).ok()?;
-        let upgrades = found["upgrades"].as_array().into_iter().flatten();
-        // Holds apply to every architecture of a package, so show each name once.
-        let upgrades = upgrades.filter_map(|package| {
-            let (name, version) = (package["name"].as_str()?, package["evr"].as_str()?);
-            Some((name.to_owned(), format!("{name}  {version}")))
-        });
-        Some(upgrades.collect())
-    }
-
-    fn pending_dnf(&self) -> Option<Pending> {
-        let mut pending = self.check_upgrade(&[])?;
-        let held = self.held(Source::Dnf);
-        if !held.is_empty() {
-            // dnf leaves held packages out. disable_excludes brings them back, but also
-            // ignores the packages that a repo is limited to, so take only held names.
-            let all = self.check_upgrade(&["--setopt=disable_excludes=*"])?;
-            pending.extend(all.into_iter().filter(|(name, _)| held.contains(name)));
-        }
-        Some(pending)
     }
 
     fn pending_flatpak(&self) -> Option<Pending> {
@@ -230,7 +196,7 @@ impl<P: Programs> Updates<P> {
     /// The updates of a source. None: the check failed.
     pub fn available(&self, source: Source) -> Option<Vec<Package>> {
         let pending = match source {
-            Source::Dnf => self.pending_dnf(),
+            Source::System => self.pending_system(),
             Source::Flatpak => self.pending_flatpak(),
         }?;
         let held = if pending.is_empty() {
@@ -252,7 +218,7 @@ impl<P: Programs> Updates<P> {
     }
 
     pub fn all_held(&self) -> Vec<Package> {
-        let held = Source::ALL.into_iter().flat_map(|source| {
+        let held = self.sources.iter().flat_map(|&source| {
             self.held(source).into_iter().map(move |key| Package {
                 source,
                 label: key.clone(),
@@ -326,10 +292,10 @@ mod tests {
         say("check-upgrade", &all);
         say("versionlock list", "# note\nPackage name: bb\nevr = 1\n");
         assert_eq!(
-            updates.available(Dnf).unwrap(),
+            updates.available(System).unwrap(),
             [
-                package(Dnf, "aa", "aa  2-1", false),
-                package(Dnf, "bb", "bb  3-1", true)
+                package(System, "aa", "aa  2-1", false),
+                package(System, "bb", "bb  3-1", true)
             ]
         );
     }
@@ -344,10 +310,10 @@ mod tests {
         say("check-upgrade", &upgrades(&[("aa", "1")]));
         say("versionlock list", "Package name: held\n");
         assert_eq!(
-            updates.available(Dnf).unwrap(),
+            updates.available(System).unwrap(),
             [
-                package(Dnf, "aa", "aa  1", false),
-                package(Dnf, "held", "held  1", true)
+                package(System, "aa", "aa  1", false),
+                package(System, "held", "held  1", true)
             ]
         );
     }
@@ -357,13 +323,13 @@ mod tests {
         for text in ["", "{}", "{\"upgrades\":[]}"] {
             let (_folder, updates) = updates();
             updates.programs.say("check-upgrade", text);
-            assert_eq!(updates.available(Dnf), Some(vec![]));
+            assert_eq!(updates.available(System), Some(vec![]));
         }
         let (_folder, updates) = updates();
-        assert_eq!(updates.available(Dnf), None);
+        assert_eq!(updates.available(System), None);
         assert_eq!(updates.available(Flatpak), None);
         updates.programs.say("check-upgrade", "no JSON");
-        assert_eq!(updates.available(Dnf), None);
+        assert_eq!(updates.available(System), None);
     }
 
     #[test]
@@ -392,8 +358,8 @@ mod tests {
     #[test]
     fn plans() {
         let mut packages = [
-            package(Dnf, "aa", "aa 2", false),
-            package(Dnf, "hh", "hh 4", true),
+            package(System, "aa", "aa 2", false),
+            package(System, "hh", "hh 4", true),
             package(Flatpak, "app/o.N/x/s", "N 2", false),
         ];
         assert_eq!(action_text(&packages, false).unwrap(), "Install 2 of 3");
@@ -406,7 +372,7 @@ mod tests {
             .collect();
         assert_eq!(
             words.join(" "),
-            "hold dnf aa release dnf hh install dnf hh install flatpak app/o.N/x/s"
+            "hold system aa release system hh install system hh install flatpak app/o.N/x/s"
         );
         assert_eq!(Step::parse_all(&words), Some(steps));
         assert_eq!(Step::parse_all(&words[1..]), None);
@@ -425,11 +391,14 @@ mod tests {
 
     #[test]
     fn releasing_installs_nothing() {
-        let mut packages = [package(Dnf, "a", "a", true), package(Dnf, "b", "b", true)];
+        let mut packages = [
+            package(System, "a", "a", true),
+            package(System, "b", "b", true),
+        ];
         packages[0].ticked = true;
         let steps = plan(&packages, true);
         assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].words(), ["release", "dnf", "a"]);
+        assert_eq!(steps[0].words(), ["release", "system", "a"]);
     }
 
     #[test]

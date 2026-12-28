@@ -1,11 +1,12 @@
-//! Updates for dnf and Flatpak: install and hold packages, and tell what automatic
+//! Updates for the system and Flatpak: install and hold packages, and tell what automatic
 //! updates did.
 //!
-//! A held package is skipped by manual and automatic updates until it is released. dnf
-//! holds are versionlock entries, and Flatpak holds are masks. What needs root goes
-//! through system/update-holds, which `install-updates.sh` puts in /usr/local/libexec.
+//! A held package is skipped by manual and automatic updates until it is released. The
+//! package managers have their own ways to hold, and Flatpak holds are masks. What needs
+//! root goes through system/deskd-updates, which `install-updates.sh` puts in /usr/local/libexec.
 
 mod install;
+mod manager;
 mod menu;
 mod packages;
 mod past;

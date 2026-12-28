@@ -94,7 +94,7 @@ impl<P: Programs> Updates<P> {
                     show_log("Could not save held packages", body.into(), true)?;
                     return Ok(());
                 }
-                _ => failed.push("dnf"),
+                _ => failed.push(Source::System.name()),
             }
             if as_root.iter().any(is_install) {
                 let start = format!("@{since}");
@@ -110,8 +110,8 @@ impl<P: Programs> Updates<P> {
                     &start,
                 ];
                 self.programs.status(&words, Some(&log))?;
-                let transaction = self.last_transaction("dnf5 upgrade", since);
-                details.extend(transaction.map(Detail::Dnf));
+                let update = self.last_update(since);
+                details.extend(update.map(|(update, _)| Detail::System(update)));
             }
         }
 
@@ -119,7 +119,7 @@ impl<P: Programs> Updates<P> {
             let mut words = vec!["flatpak", "update", "-y", "--noninteractive"];
             words.extend(flatpaks.iter().map(|step| step.key.as_str()));
             if self.programs.status(&words, Some(&log))? != 0 {
-                failed.push("flatpak");
+                failed.push(Source::Flatpak.name());
             }
             let text = fs::read(&log)?;
             if !flatpak_changes(&String::from_utf8_lossy(&text)).is_empty() {
@@ -159,7 +159,7 @@ mod tests {
         Step::parse_all(&words).unwrap()
     }
 
-    const BOTH: &str = "install dnf aa install flatpak app/o.N/x/s";
+    const BOTH: &str = "install system aa install flatpak app/o.N/x/s";
 
     fn history(updates: &Updates<Fake>, start: i64) {
         let entry = json!([
@@ -192,13 +192,13 @@ mod tests {
         updates
             .programs
             .say("flatpak update", "Updating app/o.N/x86_64/s\n");
-        let end = end(&updates, &format!("hold dnf bb {BOTH}"));
+        let end = end(&updates, &format!("hold system bb {BOTH}"));
         assert!(
-            end.contains("Updates installed") && end.contains("details:dnf=9,flatpak=update-"),
+            end.contains("Updates installed") && end.contains("details:system=9,flatpak=update-"),
             "{end}"
         );
         let ran = ran(&updates);
-        assert_eq!(ran[0], "pkexec /bin/true hold dnf bb install dnf aa");
+        assert_eq!(ran[0], "pkexec /bin/true hold system bb install system aa");
         assert_eq!(
             ran.last().unwrap(),
             "flatpak update -y --noninteractive app/o.N/x/s"
@@ -244,29 +244,30 @@ mod tests {
         let failing = vec![("pkexec", 1), ("flatpak update", 1)];
         updates.programs.statuses.replace(failing);
         let end = end(&updates, BOTH);
-        assert!(end.starts_with("critical Update failed dnf, flatpak: click for the log"));
+        assert!(end.starts_with("critical Update failed System, Flatpak: click for the log"));
     }
 
     #[test]
     fn needs_its_helper() {
         let (_folder, mut updates) = updates();
         updates.helper = "/nope".into();
-        assert!(end(&updates, "install dnf aa").contains("scripts/install-updates.sh"));
+        assert!(end(&updates, "install system aa").contains("scripts/install-updates.sh"));
         assert!(ran(&updates).is_empty());
     }
 
     /// It runs as root, so it takes nothing but what `Step` gives it.
     #[test]
     fn the_helper_refuses_odd_words() {
-        let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/../../system/update-holds");
+        let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/../../system/deskd-updates");
         for words in [
             &[][..],
-            &["install", "dnf"],
-            &["install", "dnf", "--setopt=x"],
-            &["install", "dnf", "a;b"],
+            &["install", "system"],
+            &["install", "system", "--setopt=x"],
+            &["install", "system", "a;b"],
             &["install", "flatpak", "app/o.N/x/s"],
             &["hold", "flatpak", "app/o.N"],
-            &["remove", "dnf", "a"],
+            &["remove", "system", "a"],
+            &["install", "dnf", "a"],
         ] {
             let status = std::process::Command::new(helper)
                 .args(words)
@@ -280,7 +281,7 @@ mod tests {
     fn one_update_at_a_time() {
         let (_folder, updates) = updates();
         let _lock = updates.lock().unwrap();
-        let end = end(&updates, "install dnf aa");
+        let end = end(&updates, "install system aa");
         assert_eq!(end, "normal Updates An update is already running");
         assert!(ran(&updates).is_empty());
     }

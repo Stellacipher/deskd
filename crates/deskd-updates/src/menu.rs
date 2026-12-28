@@ -42,7 +42,7 @@ enum Shown {
 struct View {
     shown: Shown,
     title: &'static str,
-    options: &'static [&'static str],
+    options: Vec<&'static str>,
     option: Cell<usize>,
     row: Row,
     mark: Label,
@@ -55,7 +55,7 @@ impl View {
         shown: Shown,
         letter: char,
         (text, title): (&str, &'static str),
-        options: &'static [&'static str],
+        options: Vec<&'static str>,
     ) -> Self {
         let line = Line::new(Orientation::Horizontal, 10);
         let (mark, choice) = (mark_label(""), info_label(""));
@@ -169,10 +169,18 @@ impl Menu for UpdatesMenu {
                 })),
                 ..Uses::default()
             };
+            let updates = Updates::new(&context.paths);
+            let names: Vec<&str> = updates.sources.iter().map(|source| source.name()).collect();
+            let options = if names.len() > 1 {
+                [&["Everything"], &names[..]].concat()
+            } else {
+                Vec::new() // there is nothing to filter
+            };
+            let options = (options, [&names[..], &["Last log"]].concat());
             Self {
                 this: this.clone(),
                 context: context.clone(),
-                updates: Updates::new(&context.paths),
+                updates,
                 shown: Cell::new(Shown::Available),
                 load: Cell::default(),
                 found: RefCell::default(),
@@ -191,21 +199,21 @@ impl Menu for UpdatesMenu {
                         Shown::Available,
                         'u',
                         ("Updates", "Available updates"),
-                        &["Everything", "System", "Flatpak"],
+                        options.0,
                     ),
                     View::new(
                         this,
                         Shown::Held,
                         'h',
                         ("Held packages", "Held packages"),
-                        &[],
+                        Vec::new(),
                     ),
                     View::new(
                         this,
                         Shown::Past,
                         'p',
                         ("Past updates", "Past updates"),
-                        &["System", "Flatpak", "Last log"],
+                        options.1,
                     ),
                 ],
                 title: Label::builder().xalign(0.0).build(),
@@ -361,7 +369,11 @@ impl UpdatesMenu {
             Shown::Available => self.show_available(),
             Shown::Held => self.load_held(),
             Shown::Past | Shown::Details => {
-                let kind = [Kind::Dnf, Kind::Flatpak, Kind::Log][view.option.get()];
+                let kind = match self.updates.sources.get(view.option.get()) {
+                    Some(Source::System) => Kind::System,
+                    Some(Source::Flatpak) => Kind::Flatpak,
+                    None => Kind::Log,
+                };
                 let updates = self.updates.clone();
                 self.load_text(false, move || updates.last(kind));
             }
@@ -393,11 +405,11 @@ impl UpdatesMenu {
 
     // Available updates
 
-    fn sources(&self) -> &'static [Source] {
+    fn sources(&self) -> &[Source] {
+        let all = &self.updates.sources;
         match self.view(Shown::Available).option.get() {
-            0 => &Source::ALL,
-            1 => &[Source::Dnf],
-            _ => &[Source::Flatpak],
+            0 => all,
+            at => &all[at - 1..at],
         }
     }
 
@@ -448,7 +460,7 @@ impl UpdatesMenu {
             self.add_found(*source);
         }
         self.show_progress();
-        for source in Source::ALL {
+        for &source in &self.updates.sources {
             if !self.asked.borrow_mut().insert(source) {
                 continue;
             }
@@ -489,6 +501,8 @@ impl UpdatesMenu {
             format!("Checking {waiting}…")
         } else if !failed.is_empty() {
             format!("Couldn't check {failed}")
+        } else if self.updates.sources.is_empty() {
+            "No supported package manager".into()
         } else if self.listed.borrow().is_empty() {
             "Everything is up to date".into()
         } else {

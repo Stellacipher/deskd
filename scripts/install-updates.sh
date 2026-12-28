@@ -18,10 +18,10 @@ fi
 
 cd "$(dirname "$(readlink -f "$0")")/.."
 echo "This installs, with sudo:"
-echo "  /usr/local/libexec/update-holds, which the menu runs as root after asking for a password"
+echo "  /usr/local/libexec/deskd-updates, which the menu runs as root after asking for a password"
 echo "  settings for dnf5-automatic, which stays off until the menu switches it on"
 
-sudo install -D -m 0755 system/update-holds /usr/local/libexec/update-holds
+sudo install -D -m 0755 system/deskd-updates /usr/local/libexec/deskd-updates
 sudo install -D -m 0644 system/automatic-updates.conf \
     /etc/systemd/system/dnf5-automatic.service.d/automatic-updates.conf
 if [[ ! -e /etc/dnf/automatic.conf ]]; then
