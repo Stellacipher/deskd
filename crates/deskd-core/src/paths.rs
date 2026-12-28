@@ -1,0 +1,36 @@
+//! Where deskd keeps its files.
+
+use std::env;
+use std::path::PathBuf;
+
+use anyhow::Context;
+
+/// Passed around instead of looked up, so that tests can use a temporary folder.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    /// deskd's settings, `~/.config/deskd`.
+    pub config: PathBuf,
+    /// What deskd writes for itself and Hyprland, `~/.local/state/deskd`.
+    pub state: PathBuf,
+    /// Everyone's settings, `~/.config`.
+    pub user_config: PathBuf,
+}
+
+impl Paths {
+    pub fn from_env() -> anyhow::Result<Self> {
+        let home = PathBuf::from(env::var_os("HOME").context("HOME is not set")?);
+        // The XDG rules say to ignore relative paths.
+        let folder = |name: &str, default: &str| {
+            env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .unwrap_or_else(|| home.join(default))
+        };
+        let user_config = folder("XDG_CONFIG_HOME", ".config");
+        Ok(Self {
+            config: user_config.join("deskd"),
+            state: folder("XDG_STATE_HOME", ".local/state").join("deskd"),
+            user_config,
+        })
+    }
+}
