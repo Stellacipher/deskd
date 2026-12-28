@@ -256,9 +256,11 @@ fn wifi() {
     fake.start();
     desk.wait("the service", || desk.shows("No Wi-Fi adapter found"));
     assert_eq!(desk.selected(), "← Back", "nothing else to do");
-    desk.tap(Key::Escape);
-
     fake.plug_in();
+    desk.wait("the adapter", || !desk.shows("No Wi-Fi adapter found"));
+    desk.tap(Key::Escape);
+    fake.calls();
+
     fake.save("Home", None, 3);
     let home = fake.save("Home", None, 7);
     let ip = fake.add("/ip/1", &format!("{NM}.IP4Config"), "", |_, _, _| None);

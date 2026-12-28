@@ -83,14 +83,32 @@ impl Service {
         .await
     }
 
+    /// The connection that has the service's name now.
+    pub async fn owner(&self) -> Option<String> {
+        let bus = gio::bus_get_future(gio::BusType::System).await.ok()?;
+        let name = "org.freedesktop.DBus";
+        let arguments = (self.name,).to_variant();
+        let answer = bus.call_future(
+            Some(name),
+            "/org/freedesktop/DBus",
+            name,
+            "GetNameOwner",
+            Some(&arguments),
+            None,
+            gio::DBusCallFlags::NONE,
+            -1,
+        );
+        answer.await.ok()?.child_value(0).get()
+    }
+
     pub async fn set(
         &self,
         path: &str,
         interface: &str,
         name: &str,
-        value: impl ToVariant,
+        value: &Variant,
     ) -> Result<(), glib::Error> {
-        let arguments = (interface, name, value.to_variant()).to_variant();
+        let arguments = (interface, name, value).to_variant();
         self.call(path, PROPERTIES, "Set", Some(&arguments), -1)
             .await
             .map(|_| ())
@@ -107,11 +125,6 @@ pub fn path(path: &str) -> Variant {
 pub fn no_path() -> Variant {
     let path = glib::variant::ObjectPath::try_from("/".to_owned());
     path.expect("a valid path").to_variant()
-}
-
-/// Whether an answer has this type, such as "(oo)".
-pub fn is_type(value: &Variant, kind: &str) -> bool {
-    glib::VariantTy::new(kind).is_ok_and(|kind| value.type_().is_subtype_of(kind))
 }
 
 /// An error's text, without the names in front.

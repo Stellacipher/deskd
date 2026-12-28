@@ -59,6 +59,11 @@ impl Bus {
         }
     }
 
+    /// The connection that the services are on.
+    pub fn connection(&self) -> &gio::DBusConnection {
+        &self.connection
+    }
+
     /// Have a service with this name.
     pub fn own(&self, name: &str) -> gio::OwnerId {
         let flags = gio::BusNameOwnerFlags::NONE;
@@ -73,6 +78,25 @@ impl Bus {
         interface: &str,
         members: &str,
         answer: impl Fn(&str, &Variant) -> Result<Option<Variant>, (String, String)> + 'static,
+    ) -> Rc<Object> {
+        self.object_with(
+            path,
+            interface,
+            members,
+            move |method, arguments, call| match answer(method, arguments) {
+                Ok(value) => call.return_value(value.as_ref()),
+                Err((name, text)) => call.return_dbus_error(&name, &text),
+            },
+        )
+    }
+
+    /// The same, but `answer` gets the call, which it can answer later.
+    pub fn object_with(
+        &self,
+        path: &str,
+        interface: &str,
+        members: &str,
+        answer: impl Fn(&str, &Variant, gio::DBusMethodInvocation) + 'static,
     ) -> Rc<Object> {
         let xml = format!("<node><interface name='{interface}'>{members}</interface></node>");
         let info = gio::DBusNodeInfo::for_xml(&xml).unwrap();
@@ -89,10 +113,7 @@ impl Bus {
             .connection
             .register_object(path, &info)
             .method_call(move |_, _, _, _, method, arguments, call| {
-                match answer(method, &arguments) {
-                    Ok(value) => call.return_value(value.as_ref()),
-                    Err((name, text)) => call.return_dbus_error(&name, &text),
-                }
+                answer(method, &arguments, call);
             })
             .property(move |_, _, _, _, name| {
                 let properties = get.properties.borrow();

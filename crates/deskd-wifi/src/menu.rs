@@ -248,7 +248,11 @@ impl WifiMenu {
             if !self.is_open() {
                 break;
             }
-            self.state.replace(state);
+            let has_device = state.device.is_some();
+            let old = self.state.replace(state);
+            if has_device && old.device.is_none() && self.busy.get() == 0 {
+                self.items().say(""); // it said that there is none
+            }
             self.show();
             if !self.again.get() {
                 break;

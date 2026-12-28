@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use anyhow::Result;
 use deskd_audio::SoundMenu;
+use deskd_bluetooth::BluetoothMenu;
 use deskd_calendar::CalendarMenu;
 use deskd_control::{ControlMenu, SettingsMenu};
 use deskd_core::config::{self, Change, ConfigError};
@@ -44,6 +45,7 @@ fn menus() -> Vec<Registered> {
         registered::<UsageMenu>(),
         registered::<UpdatesMenu>(),
         registered::<WifiMenu>(),
+        registered::<BluetoothMenu>(),
     ]
 }
 

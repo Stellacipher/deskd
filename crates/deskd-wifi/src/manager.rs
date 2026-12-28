@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use deskd_ui::dbus::{Objects, Service, is_type, no_path, path};
+use deskd_ui::dbus::{Objects, Service, no_path, path};
 use deskd_ui::glib::variant::{ToVariant, Variant};
 use deskd_ui::glib::{self};
 
@@ -125,7 +125,9 @@ impl Manager {
     }
 
     pub async fn turn(&self, on: bool) -> Result<(), glib::Error> {
-        SERVICE.set(ROOT, MANAGER, "WirelessEnabled", on).await
+        SERVICE
+            .set(ROOT, MANAGER, "WirelessEnabled", &on.to_variant())
+            .await
     }
 
     /// Fails if one ran just before, for example.
@@ -227,9 +229,6 @@ async fn settings(profile: &str) -> Result<Settings, glib::Error> {
     let answer = SERVICE
         .call(profile, PROFILE, "GetSettings", None, -1)
         .await?;
-    if !is_type(&answer, "(a{sa{sv}})") {
-        return Ok(Settings::new());
-    }
     Ok(answer.child_value(0).get().unwrap_or_default())
 }
 

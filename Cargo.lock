@@ -163,6 +163,7 @@ dependencies = [
  "clap",
  "deskd-audio",
  "deskd-bar",
+ "deskd-bluetooth",
  "deskd-calendar",
  "deskd-control",
  "deskd-core",
@@ -201,6 +202,15 @@ dependencies = [
  "deskd-core",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "deskd-bluetooth"
+version = "0.1.0"
+dependencies = [
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
 ]
 
 [[package]]
