@@ -5,7 +5,7 @@
 
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
@@ -15,7 +15,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
 /// Hyprland's events after which there may be a fullscreen window, or none any more.
-/// The Settings popup sends "custom" when the reveal is turned on or off.
+/// deskd sends "custom" when the reveal is turned on or off.
 const EVENTS: [&[u8]; 8] = [
     b"fullscreen",
     b"workspace",
@@ -113,23 +113,36 @@ fn find_bar(layers: &Value) -> Option<Bar> {
     })
 }
 
-/// Keep the bar right until Hyprland ends. `off_file` turns the reveal off while it
-/// exists. The bar then stays hidden until the window leaves fullscreen.
-pub fn run(hypr: &Hypr, off_file: &Path) {
+/// Turn the reveal on or off. Without it, the bar stays hidden until the window leaves
+/// fullscreen.
+pub fn set_reveal(hypr: Option<&Hypr>, on: bool) {
+    // An event of its own makes `run` look again.
+    if REVEAL.swap(on, Ordering::Relaxed) != on
+        && let Some(hypr) = hypr
+        && let Err(error) = hypr.request(r#"/dispatch hl.dsp.event("bar-over-fullscreen")"#)
+    {
+        eprintln!("bar over fullscreen: {error}");
+    }
+}
+
+static REVEAL: AtomicBool = AtomicBool::new(true);
+
+/// Keep the bar right until Hyprland ends.
+pub fn run(hypr: &Hypr) {
     // Hyprland can be too busy to answer once.
-    while let Err(error) = follow(hypr, off_file) {
+    while let Err(error) = follow(hypr) {
         eprintln!("bar over fullscreen: {error}");
         thread::sleep(Duration::from_secs(1));
     }
 }
 
-fn follow(hypr: &Hypr, off_file: &Path) -> io::Result<()> {
+fn follow(hypr: &Hypr) -> io::Result<()> {
     let mut events = hypr.events()?;
     let mut unfinished = Vec::new();
     let mut signals = Signals::default();
     let mut fullscreen = is_fullscreen(hypr)?;
     loop {
-        let reveal = !off_file.exists();
+        let reveal = REVEAL.load(Ordering::Relaxed);
         let mut look = false;
         if let Some(bar) = find_bar(&hypr.query("layers")?) {
             let pointer = if fullscreen && reveal {

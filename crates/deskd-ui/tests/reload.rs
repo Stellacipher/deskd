@@ -73,6 +73,7 @@ fn reloading() {
         user_config: folder.path().to_owned(),
         root: folder.path().to_owned(),
         cache: folder.path().join("cache"),
+        home: folder.path().join("home"),
     };
     let notes = Rc::new(RefCell::new(Vec::<String>::new()));
     let log = notes.clone();
@@ -80,7 +81,7 @@ fn reloading() {
         paths,
         None,
         move |_, text| log.borrow_mut().push(text.to_owned()),
-        || {},
+        |_| {},
     );
     let host = Host::new(context);
     host.add::<Sample>();

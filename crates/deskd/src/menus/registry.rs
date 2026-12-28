@@ -1,17 +1,34 @@
 //! The one list of menus. To add one, write its crate and name it here.
 
+use std::fs;
 use std::rc::Rc;
 
-use deskd_core::config::{self, ConfigError};
+use anyhow::Result;
+use deskd_calendar::CalendarMenu;
+use deskd_control::{ControlMenu, SettingsMenu};
+use deskd_core::config::{self, Change, ConfigError};
+use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
 use deskd_core::settings::Settings;
+use deskd_look::{AppearanceMenu, ThemeMenu, WallpaperMenu};
 use deskd_pointer::PointerMenu;
+use deskd_pointer::settings::Store;
 use deskd_ui::Host;
 use deskd_ui::look::Look;
-use deskd_ui::menu::Menu;
+use deskd_ui::menu::{Context, Menu};
+use deskd_weather::WeatherMenu;
 
 fn menus() -> Vec<Registered> {
-    vec![registered::<PointerMenu>()]
+    vec![
+        registered::<ControlMenu>(),
+        registered::<SettingsMenu>(),
+        registered::<AppearanceMenu>(),
+        registered::<ThemeMenu>(),
+        registered::<WallpaperMenu>(),
+        registered::<PointerMenu>(),
+        registered::<CalendarMenu>(),
+        registered::<WeatherMenu>(),
+    ]
 }
 
 struct Registered {
@@ -28,19 +45,46 @@ fn registered<M: Menu>() -> Registered {
     }
 }
 
-pub fn register(host: &Rc<Host>, paths: &Paths) {
-    let paths = paths.clone();
-    host.add_check(move || Settings::load(&paths).err());
+pub fn register(host: &Rc<Host>, context: &Context) {
+    let (paths, hypr) = (context.paths.clone(), context.hypr.clone());
+    host.add_check(move || match Settings::load(&paths) {
+        Ok(settings) => {
+            deskd_bar::set_reveal(hypr.as_ref(), settings.bar.over_fullscreen);
+            None
+        }
+        Err(mistake) => Some(mistake),
+    });
+    let paths = context.paths.clone();
+    host.add_check(move || deskd_look::theme::themes(&paths).err());
     menus().iter().for_each(|menu| (menu.add)(host));
+    deskd_look::follow(host, context);
+}
+
+/// Take over old settings that aren't in the TOML files yet. Returns what it took.
+pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
+    let mut imported = deskd_look::old::import(paths)?;
+    if Store::new(paths.clone(), Hypr::from_env()).import()? {
+        imported.push("Mouse & trackpad");
+    }
+    let bar_off = paths.state.with_file_name("fullscreen-bar-off");
+    if bar_off.exists() {
+        let change = ("bar", "over_fullscreen", Change::Set(false.into()));
+        config::edit(&Settings::file(paths), &[change])?;
+        fs::remove_file(&bar_off)?;
+        imported.push("Bar over fullscreen");
+    }
+    Ok(imported)
 }
 
 /// The mistakes in the settings files.
 pub fn check(paths: &Paths) -> Vec<ConfigError> {
     let settings = Settings::load(paths).err();
-    let look = config::load::<Look>(&paths.config.join("look.toml")).err();
+    let look = Look::load(paths).err();
+    let themes = deskd_look::theme::themes(paths).err();
     settings
         .into_iter()
         .chain(look)
+        .chain(themes)
         .chain(menus().iter().filter_map(|menu| (menu.check)(paths).err()))
         .collect()
 }

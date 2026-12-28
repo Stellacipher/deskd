@@ -14,6 +14,8 @@ pub struct Style {
     provider: CssProvider,
     /// The current theme's colors, shared with Waybar.
     palette: PathBuf,
+    /// The menus' own styles.
+    extra: RefCell<String>,
     loaded: RefCell<Option<(String, Look)>>,
 }
 
@@ -32,7 +34,16 @@ impl Style {
         Self {
             provider,
             palette,
+            extra: RefCell::default(),
             loaded: RefCell::default(),
+        }
+    }
+
+    /// Add a menu's styles. They work after the next refresh.
+    pub fn add(&self, css: &str) {
+        if !css.is_empty() {
+            self.extra.borrow_mut().push_str(css);
+            self.loaded.replace(None);
         }
     }
 
@@ -51,7 +62,8 @@ impl Style {
         let wanted = Some((palette, look.clone()));
         if *self.loaded.borrow() != wanted {
             let (palette, look) = wanted.as_ref().expect("set above");
-            let css = [palette.as_str(), &look.variables(), &look.scale(SHEET)].join("\n");
+            let sheets = look.scale(&(SHEET.to_owned() + &self.extra.borrow()));
+            let css = [palette.as_str(), &look.variables(), &sheets].join("\n");
             self.provider.load_from_string(&css);
             self.loaded.replace(wanted);
         }

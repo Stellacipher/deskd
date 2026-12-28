@@ -21,7 +21,9 @@ clap          = { workspace = true }
 deskd-audio   = { workspace = true }
 deskd-bar     = { workspace = true }
 deskd-calendar = { workspace = true }
+deskd-control = { workspace = true }
 deskd-core    = { workspace = true }
+deskd-look    = { workspace = true }
 deskd-media   = { workspace = true }
 deskd-pointer = { workspace = true }
 deskd-power   = { workspace = true }

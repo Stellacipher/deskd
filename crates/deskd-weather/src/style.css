@@ -1,0 +1,14 @@
+.wx-now { margin-bottom: 18px; }
+.wx-temperature { font-size: 40px; font-weight: 700; color: @text; }
+.wx-place { font-size: 18px; font-weight: 600; color: @text; }
+.wx-sky { font-size: 14px; color: @subtext; }
+
+.wx-details { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid @barBorder; }
+.wx-value { font-size: 18px; font-weight: 600; color: @text; }
+.wx-name { font-size: 12px; color: @overlay; text-transform: uppercase; letter-spacing: 1px; }
+
+.wx-day { font-size: 13px; font-weight: 600; color: @subtext; }
+.wx-icon { font-size: 26px; margin: 6px 0; }
+.wx-range { font-size: 14px; color: @text; }
+
+.wx-none { font-size: 16px; color: @subtext; }

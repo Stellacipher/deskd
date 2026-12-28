@@ -33,24 +33,25 @@ pub fn run(paths: Paths) -> Result<()> {
     let kept = RefCell::new(None);
     app.connect_startup(move |app| {
         let bus = app.dbus_connection();
-        let (notifier, home) = (bus.clone(), bus);
+        let (notifier, elsewhere) = (bus.clone(), bus);
         let context = Context::new(
             paths.clone(),
             Hypr::from_env(),
             move |title, text| notify(notifier.as_ref(), title, text),
-            move || {
-                // Settings is still a Python popup.
-                if let Some(bus) = &home {
-                    open_python(bus, "settings");
+            move |path| {
+                if let Some(bus) = &elsewhere {
+                    open_python(bus, path);
                 }
             },
         );
+        // What came with an update, or was never imported.
+        if let Err(error) = registry::import(&paths) {
+            context.notify("Old settings not imported", &format!("{error:#}"));
+        }
         let host = Host::new(context.clone());
-        registry::register(&host, &paths);
+        registry::register(&host, &context);
         if let Some(hypr) = Hypr::from_env() {
-            // The Settings popup creates this file.
-            let off_file = paths.state.with_file_name("fullscreen-bar-off");
-            thread::spawn(move || deskd_bar::run(&hypr, &off_file));
+            thread::spawn(move || deskd_bar::run(&hypr));
         }
         let watch = reload::watch(&host).inspect_err(|error| {
             context.notify("Settings won't reload by themselves", &error.to_string());
@@ -87,22 +88,23 @@ fn answer(request: String) -> String {
 
 /// Do what a request asks. Returns what went wrong, or nothing.
 fn handle(host: &Rc<Host>, request: &str) -> String {
-    let found = match request.split_once(' ') {
-        Some(("toggle", menu)) => host.toggle(menu),
-        Some(("open", menu)) => host.open(menu),
+    let words: Vec<&str> = request.split_whitespace().collect();
+    let (menu, found) = match words[..] {
+        ["toggle", menu] => (menu, host.toggle(menu)),
+        ["open", menu] => (menu, host.open(menu)),
+        ["open", menu, row] => (menu, host.open_at(menu, row)),
         _ => return format!("deskd doesn't know \"{request}\"; was it restarted after an update?"),
     };
     if found {
         return String::new();
     }
-    let menu = request.split_once(' ').map_or("", |(_, menu)| menu);
     format!(
         "there is no menu \"{menu}\"; the menus are: {}",
         host.names().join(", ")
     )
 }
 
-/// Open one of the Python popups, without waiting for it.
+/// Open one of the Python popups, given with the menus that lead to it. Doesn't wait.
 fn open_python(bus: &gio::DBusConnection, menu: &str) {
     let parameters =
         glib::Variant::array_from_iter::<glib::Variant>([menu.to_variant().to_variant()]);

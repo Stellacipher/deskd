@@ -1,4 +1,4 @@
-//! Where on the screen menus sit. Only this crate knows.
+//! Where on the screen menus sit. Only `deskd-ui` uses it.
 
 use serde::Deserialize;
 

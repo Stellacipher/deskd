@@ -1,9 +1,14 @@
 //! How menus look, from look.toml. The stylesheet is written for 15px text, and
 //! everything here resizes from that.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
 use serde::Deserialize;
 
+use crate::config::{self, ConfigError};
 use crate::edge::Edge;
+use crate::paths::Paths;
 
 const BASE_SIZE: f64 = 15.0;
 
@@ -11,6 +16,15 @@ const BASE_SIZE: f64 = 15.0;
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(try_from = "i64")]
 pub struct Within<const LOWEST: i64, const HIGHEST: i64>(i64);
+
+impl<const LOWEST: i64, const HIGHEST: i64> Within<LOWEST, HIGHEST> {
+    pub const LOWEST: i64 = LOWEST;
+    pub const HIGHEST: i64 = HIGHEST;
+
+    pub fn get(self) -> i64 {
+        self.0
+    }
+}
 
 impl<const LOWEST: i64, const HIGHEST: i64> TryFrom<i64> for Within<LOWEST, HIGHEST> {
     type Error = String;
@@ -29,8 +43,19 @@ impl<const LOWEST: i64, const HIGHEST: i64> TryFrom<i64> for Within<LOWEST, HIGH
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Look {
+    /// One of the names in themes.toml. Without it, the theme stays as it is.
+    pub theme: Option<String>,
     pub text: Text,
     pub menus: Menus,
+    /// The images of each theme that has its own.
+    pub wallpapers: BTreeMap<String, Wallpapers>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wallpapers {
+    pub desktop: Option<PathBuf>,
+    pub lockscreen: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -58,6 +83,29 @@ pub enum Animation {
     Slow,
 }
 
+impl Animation {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Fast, Self::Normal, Self::Slow];
+
+    pub fn milliseconds(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Fast => 120,
+            Self::Normal => 220,
+            Self::Slow => 400,
+        }
+    }
+
+    /// As written in look.toml.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Fast => "fast",
+            Self::Normal => "normal",
+            Self::Slow => "slow",
+        }
+    }
+}
+
 impl Default for Text {
     fn default() -> Self {
         Self { size: Within(18) }
@@ -77,6 +125,14 @@ impl Default for Menus {
 }
 
 impl Look {
+    pub fn file(paths: &Paths) -> PathBuf {
+        paths.config.join("look.toml")
+    }
+
+    pub fn load(paths: &Paths) -> Result<Self, ConfigError> {
+        config::load(&Self::file(paths))
+    }
+
     /// Resize a length made for 15px text.
     pub fn px(&self, size: f64) -> i32 {
         (size * self.text.size.0 as f64 / BASE_SIZE).round() as i32
@@ -117,12 +173,7 @@ impl Look {
 
     /// How long a menu takes to slide open, in milliseconds.
     pub fn slide_ms(&self) -> u32 {
-        match self.menus.animation {
-            Animation::Off => 0,
-            Animation::Fast => 120,
-            Animation::Normal => 220,
-            Animation::Slow => 400,
-        }
+        self.menus.animation.milliseconds()
     }
 }
 
@@ -130,7 +181,7 @@ impl Look {
 mod tests {
     use std::fs;
 
-    use deskd_core::config::{ConfigError, load};
+    use crate::config::{ConfigError, load};
 
     use super::*;
 

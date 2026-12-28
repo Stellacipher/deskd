@@ -1,8 +1,9 @@
 //! The rows that menus are made of.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
+use deskd_core::text::has_words;
 use gtk4::pango::EllipsizeMode;
 use gtk4::prelude::*;
 
@@ -30,10 +31,38 @@ enum Kind {
     },
     Toggle {
         switch: gtk4::Switch,
+        words: String,
         changed: Box<dyn Fn(bool)>,
     },
     Number(Number),
+    Mark {
+        mark: gtk4::Label,
+        info: gtk4::Label,
+        words: String,
+        run: Box<dyn Fn()>,
+    },
+    Choice {
+        shown: gtk4::Label,
+        arrows: gtk4::Label,
+        options: RefCell<Vec<(String, String)>>,
+        value: RefCell<String>,
+        changed: Box<dyn Fn(&str)>,
+    },
+    Entry {
+        entry: gtk4::Editable,
+        submit: Box<dyn Fn(&str)>,
+    },
+    Custom(Uses),
     Back,
+}
+
+/// What a row that a menu built itself does.
+#[derive(Default)]
+pub struct Uses {
+    /// Enter, or a click.
+    pub activate: Option<Box<dyn Fn()>>,
+    /// Left (-1) and Right (1).
+    pub adjust: Option<Box<dyn Fn(i32)>>,
 }
 
 struct Number {
@@ -53,6 +82,7 @@ pub struct NumberSpec {
     pub step: fn(f64, i32) -> f64,
     /// Reads a typed number, or None if it isn't allowed.
     pub parse: fn(&str) -> Option<f64>,
+    pub show: fn(f64) -> String,
 }
 
 /// What a row wants done after it was used.
@@ -64,7 +94,7 @@ pub(crate) enum Used {
 }
 
 /// A label that is shortened instead of widening the card.
-pub(crate) fn text_label(text: &str) -> gtk4::Label {
+pub fn text_label(text: &str) -> gtk4::Label {
     gtk4::Label::builder()
         .label(text)
         .xalign(0.0)
@@ -74,22 +104,24 @@ pub(crate) fn text_label(text: &str) -> gtk4::Label {
         .build()
 }
 
-fn info_label(text: &str) -> gtk4::Label {
+pub fn mark_label(text: &str) -> gtk4::Label {
+    let label = gtk4::Label::builder().label(text).width_chars(2).build();
+    label.add_css_class("mn-mark");
+    label
+}
+
+pub fn info_label(text: &str) -> gtk4::Label {
     let label = gtk4::Label::new(Some(text));
     label.add_css_class("mn-info");
     label
 }
 
-fn set_class(widget: &gtk4::Box, name: &str, on: bool) {
+pub fn set_class(widget: &impl IsA<gtk4::Widget>, name: &str, on: bool) {
     if on {
         widget.add_css_class(name)
     } else {
         widget.remove_css_class(name)
     }
-}
-
-fn show_number(value: f64) -> String {
-    format!("{value:?}") // 1.0, not 1
 }
 
 impl Row {
@@ -128,7 +160,20 @@ impl Row {
     }
 
     pub fn toggle(key: &str, text: &str, changed: impl Fn(bool) + 'static) -> Self {
+        Self::toggle_with_mark(key, text, None, changed)
+    }
+
+    /// A toggle that starts with an icon.
+    pub fn toggle_with_mark(
+        key: &str,
+        text: &str,
+        mark: Option<&str>,
+        changed: impl Fn(bool) + 'static,
+    ) -> Self {
         let widget = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        if let Some(mark) = mark {
+            widget.append(&mark_label(mark));
+        }
         // The whole row takes the click, so the switch itself doesn't.
         let switch = gtk4::Switch::builder()
             .can_target(false)
@@ -143,6 +188,7 @@ impl Row {
             widget,
             Kind::Toggle {
                 switch,
+                words: text.to_owned(),
                 changed: Box::new(changed),
             },
         )
@@ -180,6 +226,84 @@ impl Row {
         Self::new(key, None, widget, Kind::Number(number))
     }
 
+    /// Starts with an icon or a check mark. `words` find it too, besides the text.
+    pub fn mark(
+        key: &str,
+        text: &str,
+        mark: &str,
+        words: &str,
+        letter: Option<char>,
+        run: impl Fn() + 'static,
+    ) -> Self {
+        let widget = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        let mark = mark_label(mark);
+        let info = info_label(&letter_hint(letter));
+        widget.append(&mark);
+        widget.append(&text_label(text));
+        widget.append(&info);
+        let kind = Kind::Mark {
+            mark,
+            info,
+            words: format!("{text} {words}"),
+            run: Box::new(run),
+        };
+        Self::new(key, letter, widget, kind)
+    }
+
+    /// Shows a value. Left and Right, or Enter, pick another. `changed` gets it.
+    pub fn choice(
+        key: &str,
+        text: &str,
+        letter: Option<char>,
+        changed: impl Fn(&str) + 'static,
+    ) -> Self {
+        let widget = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        let shown = gtk4::Label::builder().xalign(1.0).build();
+        let arrows = info_label("‹ ›");
+        widget.append(&text_label(text));
+        widget.append(&shown);
+        widget.append(&arrows);
+        let kind = Kind::Choice {
+            shown,
+            arrows,
+            options: RefCell::default(),
+            value: RefCell::default(),
+            changed: Box::new(changed),
+        };
+        Self::new(key, letter, widget, kind)
+    }
+
+    /// Takes a text, which `submit` gets on Enter. A secret one isn't shown.
+    pub fn entry(
+        key: &str,
+        hint: &str,
+        text: &str,
+        secret: bool,
+        submit: impl Fn(&str) + 'static,
+    ) -> Self {
+        let widget = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        let entry: gtk4::Editable = if secret {
+            let entry = gtk4::PasswordEntry::builder()
+                .show_peek_icon(true)
+                .placeholder_text(hint)
+                .build();
+            entry.upcast()
+        } else {
+            let entry = gtk4::Entry::builder().placeholder_text(hint).build();
+            entry.upcast()
+        };
+        entry.set_text(text);
+        entry.set_hexpand(true);
+        widget.append(&entry);
+        let submit = Box::new(submit);
+        Self::new(key, None, widget, Kind::Entry { entry, submit })
+    }
+
+    /// A row with other contents.
+    pub fn custom(key: &str, letter: Option<char>, widget: gtk4::Box, uses: Uses) -> Self {
+        Self::new(key, letter, widget, Kind::Custom(uses))
+    }
+
     /// Returns to where the menu was opened from.
     pub fn back() -> Self {
         let widget = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
@@ -202,8 +326,71 @@ impl Row {
     pub fn set_number(&self, value: f64) {
         if let Kind::Number(number) = &self.0.kind {
             number.value.set(value);
-            number.shown.set_text(&show_number(value));
+            number.shown.set_text(&(number.spec.show)(value));
         }
+    }
+
+    pub fn set_mark(&self, text: &str) {
+        if let Kind::Mark { mark, .. } = &self.0.kind {
+            mark.set_text(text);
+        }
+    }
+
+    /// Show something at the right end of a row with a mark.
+    pub fn set_info(&self, text: &str) {
+        if let Kind::Mark { info, .. } = &self.0.kind {
+            info.set_text(text);
+        }
+    }
+
+    /// Show a value, out of options: (value, text).
+    pub fn set_options(&self, new: Vec<(String, String)>, to: &str) {
+        if let Kind::Choice {
+            shown,
+            arrows,
+            options,
+            value,
+            ..
+        } = &self.0.kind
+        {
+            let text = new.iter().find(|(value, _)| value == to);
+            shown.set_text(text.map_or(to, |(_, text)| text));
+            arrows.set_opacity(if new.len() > 1 { 1.0 } else { 0.0 });
+            value.replace(to.to_owned());
+            options.replace(new);
+        }
+    }
+
+    /// The value of a choice.
+    pub fn value(&self) -> String {
+        match &self.0.kind {
+            Kind::Choice { value, .. } => value.borrow().clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// The text typed so far.
+    pub fn typed(&self) -> String {
+        match &self.0.kind {
+            Kind::Entry { entry, .. } => entry.text().into(),
+            _ => String::new(),
+        }
+    }
+
+    /// Whether a search finds it.
+    pub fn matches(&self, search: &str) -> bool {
+        match &self.0.kind {
+            Kind::Mark { words, .. } | Kind::Toggle { words, .. } => has_words(words, search),
+            _ => true,
+        }
+    }
+
+    pub fn set_visible(&self, on: bool) {
+        self.0.widget.set_visible(on);
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.0.widget.get_visible()
     }
 
     pub fn set_enabled(&self, on: bool) {
@@ -218,7 +405,7 @@ impl Row {
         self.0.widget.has_css_class("selected")
     }
 
-    pub(crate) fn widget(&self) -> &gtk4::Box {
+    pub fn widget(&self) -> &gtk4::Box {
         &self.0.widget
     }
 
@@ -242,12 +429,25 @@ impl Row {
         self.0.widget.add_controller(click);
     }
 
-    pub(crate) fn is_armed(&self) -> bool {
+    /// Whether it waits for an answer to its question.
+    pub fn is_armed(&self) -> bool {
         matches!(&self.0.kind, Kind::Action { armed, .. } if armed.get())
     }
 
     pub(crate) fn is_typing(&self) -> bool {
         matches!(&self.0.kind, Kind::Number(number) if number.entry.get_visible())
+    }
+
+    /// Whether it has an entry that a click may go to.
+    pub(crate) fn takes_text(&self) -> bool {
+        self.is_typing() || matches!(&self.0.kind, Kind::Entry { .. })
+    }
+
+    /// Type into it, if it takes text.
+    pub(crate) fn focus(&self) {
+        if let Kind::Entry { entry, .. } = &self.0.kind {
+            entry.grab_focus();
+        }
     }
 
     /// Take back a first press or typing that wasn't finished.
@@ -289,10 +489,52 @@ impl Row {
             self.set_number((number.spec.step)(number.value.get(), by));
             (number.changed)(number.value.get());
         }
+        if let Kind::Custom(Uses {
+            adjust: Some(adjust),
+            ..
+        }) = &self.0.kind
+        {
+            adjust(by);
+        }
+        self.choose(by);
+    }
+
+    /// Go to another option.
+    fn choose(&self, by: i32) {
+        let Kind::Choice {
+            options,
+            value,
+            changed,
+            ..
+        } = &self.0.kind
+        else {
+            return;
+        };
+        let all = options.borrow().clone();
+        let at = all
+            .iter()
+            .position(|(option, _)| *option == *value.borrow());
+        let to = match at {
+            _ if all.is_empty() => return,
+            Some(_) if all.len() == 1 => return,
+            Some(at) => (at as i32 + by).rem_euclid(all.len() as i32) as usize,
+            None => 0,
+        };
+        let to = all[to].0.clone();
+        self.set_options(all, &to);
+        changed(&to);
     }
 
     pub(crate) fn activate(&self) -> Used {
         match &self.0.kind {
+            Kind::Mark { run, .. } => run(),
+            Kind::Choice { .. } => self.choose(1),
+            Kind::Entry { entry, submit } => submit(&entry.text()),
+            Kind::Custom(uses) => {
+                if let Some(activate) = &uses.activate {
+                    activate();
+                }
+            }
             Kind::Action { confirm, run, .. } => {
                 if confirm.is_some() && !self.is_armed() {
                     self.arm(true);
@@ -301,12 +543,16 @@ impl Row {
                     run();
                 }
             }
-            Kind::Toggle { switch, changed } => {
+            Kind::Toggle {
+                switch, changed, ..
+            } => {
                 switch.set_active(!switch.is_active());
                 changed(switch.is_active());
             }
             Kind::Number(number) if !self.is_typing() => {
-                number.entry.set_text(&show_number(number.value.get()));
+                number
+                    .entry
+                    .set_text(&(number.spec.show)(number.value.get()));
                 number.type_in(true);
             }
             Kind::Number(number) => {

@@ -1,5 +1,6 @@
 //! Requests to Hyprland over its socket.
 
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -52,11 +53,27 @@ impl Hypr {
 
     /// Run Lua in Hyprland. The error holds its reason.
     pub fn eval(&self, lua: &str) -> Result<(), EvalError> {
-        match self.request(&format!("/eval {lua}")) {
+        self.answered(&format!("/eval {lua}"))
+    }
+
+    fn answered(&self, request: &str) -> Result<(), EvalError> {
+        match self.request(request) {
             Ok(reply) if reply.trim() == "ok" => Ok(()),
             Ok(reply) => Err(EvalError::Rejected(reply)),
             Err(error) => Err(EvalError::Unreachable(error.to_string())),
         }
+    }
+
+    /// Start a program that goes on without deskd, as a keybind would. One started from
+    /// here would end whenever deskd restarts.
+    pub fn exec(&self, words: &[&str]) -> Result<(), EvalError> {
+        let words: Vec<String> = words
+            .iter()
+            .map(|word| format!("'{}'", word.replace('\'', r"'\''")))
+            .collect();
+        let line = words.join(" ").replace('\\', r"\\").replace('"', r#"\""#);
+        let line = line.replace('\n', r"\n");
+        self.answered(&format!("/dispatch hl.dsp.exec_cmd(\"{line}\")"))
     }
 
     /// The names of the connected mice and trackpads.
@@ -98,6 +115,17 @@ pub enum EvalError {
     Unreachable(String),
 }
 
+impl fmt::Display for EvalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rejected(reason) => write!(f, "Hyprland refused it: {}", reason.trim()),
+            Self::Unreachable(reason) => write!(f, "Hyprland didn't answer: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for EvalError {}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
@@ -135,6 +163,16 @@ mod tests {
     fn eval_tells_no_answer_from_a_refusal() {
         let hypr = Hypr::at("/nonexistent".into());
         assert!(matches!(hypr.eval("x"), Err(EvalError::Unreachable(_))));
+    }
+
+    #[test]
+    fn exec_keeps_odd_arguments_together() {
+        let (_folder, hypr, asked) = answer("ok");
+        hypr.exec(&["a", "it's \"x\" \\n"]).unwrap();
+        assert_eq!(
+            asked.join().unwrap(),
+            r#"/dispatch hl.dsp.exec_cmd("'a' 'it'\\''s \"x\" \\n'")"#
+        );
     }
 
     #[test]

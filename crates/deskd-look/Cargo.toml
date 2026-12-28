@@ -1,0 +1,18 @@
+[package]
+name = "deskd-look"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow     = { workspace = true }
+deskd-core = { workspace = true }
+deskd-ui   = { workspace = true }
+rustix     = { workspace = true }
+serde      = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+deskd-testing = { workspace = true }
+tempfile = { workspace = true }

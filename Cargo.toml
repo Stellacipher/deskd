@@ -12,11 +12,14 @@ license = "MIT"
 deskd-audio = { path = "crates/deskd-audio" }
 deskd-bar = { path = "crates/deskd-bar" }
 deskd-calendar = { path = "crates/deskd-calendar" }
+deskd-control = { path = "crates/deskd-control" }
 deskd-core = { path = "crates/deskd-core" }
+deskd-look = { path = "crates/deskd-look" }
 deskd-media = { path = "crates/deskd-media" }
 deskd-pointer = { path = "crates/deskd-pointer" }
 deskd-power = { path = "crates/deskd-power" }
 deskd-system = { path = "crates/deskd-system" }
+deskd-testing = { path = "crates/deskd-testing" }
 deskd-ui = { path = "crates/deskd-ui" }
 deskd-weather = { path = "crates/deskd-weather" }
 
@@ -25,7 +28,7 @@ clap       = { version = "4", features = ["derive"] }
 gtk4       = { version = "0.11", features = ["v4_16"] }
 gtk4-layer-shell = "0.9"
 jiff       = { version = "1", features = ["serde"] }
-rustix     = { version = "1", features = ["event", "fs", "param", "process", "time"] }
+rustix     = { version = "1", features = ["event", "fs", "param", "process", "rand", "time"] }
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile   = "3"

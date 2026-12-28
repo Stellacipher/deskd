@@ -13,7 +13,6 @@ struct Home(tempfile::TempDir);
 impl Home {
     fn new() -> Self {
         let home = Self(tempfile::tempdir().unwrap());
-        fs::create_dir_all(home.path(".config/waybar/scripts/hyprbar")).unwrap();
         fs::create_dir_all(home.path("run")).unwrap();
         fs::create_dir_all(home.path("bin")).unwrap();
         home
@@ -137,7 +136,7 @@ fn the_clock_shows_the_time_and_its_popup() {
         String::from_utf8(date.stdout).unwrap().trim()
     );
     assert_eq!(first["class"], serde_json::json!([]));
-    let marker = home.path(".config/waybar/scripts/hyprbar/.calendar-active");
+    let marker = home.path(".local/state/deskd/calendar-open");
     fs::write(&marker, "").unwrap();
     assert_eq!(clock.next()["class"], serde_json::json!(["active"]));
     fs::remove_file(&marker).unwrap();

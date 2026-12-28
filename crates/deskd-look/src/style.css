@@ -1,0 +1,2 @@
+.wp-tile { padding: 8px; margin: 0; font-size: 13px; }
+.wp-frame { border-radius: 6px; background: alpha(@overlay, 0.25); }

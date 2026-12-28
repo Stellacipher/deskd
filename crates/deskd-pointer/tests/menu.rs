@@ -61,6 +61,7 @@ impl Test {
             user_config: path.clone(),
             root: path.join("root"),
             cache: path.join("cache"),
+            home: path.join("home"),
         };
         let notes = Rc::new(RefCell::new(Vec::new()));
         let log = notes.clone();
@@ -69,7 +70,7 @@ impl Test {
             paths,
             Some(hypr),
             move |_, text| log.borrow_mut().push(text.to_owned()),
-            || {},
+            |_| {},
         );
         let test = Self {
             folder,

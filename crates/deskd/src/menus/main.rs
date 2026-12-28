@@ -8,9 +8,7 @@ use std::env;
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
-use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
-use deskd_pointer::settings::Store;
 
 fn main() -> ExitCode {
     match run() {
@@ -35,13 +33,13 @@ fn run() -> Result<ExitCode> {
             }
         }
         ["import"] => {
-            let imported = Store::new(paths, Hypr::from_env()).import()?;
+            let imported = registry::import(&paths)?;
             println!(
                 "{}",
-                if imported {
-                    "Mouse and trackpad settings imported"
+                if imported.is_empty() {
+                    "Nothing to import".to_owned()
                 } else {
-                    "Nothing to import"
+                    format!("Imported: {}", imported.join(", "))
                 }
             );
         }

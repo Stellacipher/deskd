@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use deskd_core::paths::Paths;
 use deskd_ui::edge::Along;
+use deskd_ui::list::{Height, List};
 use deskd_ui::menu::{Card, Context, Menu, Status};
 use deskd_ui::rows::{NumberSpec, Row};
 use deskd_ui::{Host, gdk, gtk4 as gtk};
@@ -51,6 +52,7 @@ impl Menu for Sample {
                     .ok()
                     .filter(|value| (0.1..=10.0).contains(value))
             },
+            show: |value| format!("{value:?}"),
         };
         let menu = Rc::new(Self {
             switch: Row::toggle("switch", "A switch", move |on| switched(on.to_string())),
@@ -97,6 +99,84 @@ impl Menu for Sample {
     }
 }
 
+/// A long list that can be searched, with rows of the other kinds.
+struct Finder {
+    list: RefCell<Option<List>>,
+    status: RefCell<Option<Status>>,
+    choice: Row,
+    entry: Row,
+    back: Row,
+    log: Rc<RefCell<Vec<String>>>,
+    context: Context,
+}
+
+thread_local! {
+    static FINDER: RefCell<Option<Rc<Finder>>> = const { RefCell::new(None) };
+}
+
+impl Menu for Finder {
+    const NAME: &'static str = "finder";
+    const ALONG: Along = Along::Center;
+    const WIDTH: i32 = 420;
+    const CSS: &'static str = ".finder-mark { color: #405060; }";
+    type Config = Nothing;
+
+    fn new(context: &Context, _config: Nothing) -> Rc<Self> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (chosen, typed) = (log.clone(), log.clone());
+        let menu = Rc::new(Self {
+            list: RefCell::default(),
+            status: RefCell::default(),
+            choice: Row::choice("choice", "A choice", None, move |value| {
+                chosen.borrow_mut().push(format!("choice {value}"))
+            }),
+            entry: Row::entry("entry", "A text", "", false, move |text| {
+                typed.borrow_mut().push(format!("typed {text}"))
+            }),
+            back: Row::back(),
+            log,
+            context: context.clone(),
+        });
+        FINDER.set(Some(menu.clone()));
+        menu
+    }
+
+    fn build(self: &Rc<Self>, card: &Card) {
+        card.search();
+        let list = card.list(Height::Fixed(120.0));
+        for number in 1..=20 {
+            let (log, context) = (self.log.clone(), self.context.clone());
+            let use_it = move || {
+                log.borrow_mut().push(format!("used {number}"));
+                if number == 3 {
+                    context.go_to("sample");
+                }
+                if number == 4 {
+                    context.go_to("python");
+                }
+            };
+            let words = if number % 2 == 0 { "even" } else { "odd" };
+            let (key, text) = (format!("row-{number}"), format!("Row {number}"));
+            list.add(&Row::mark(&key, &text, "x", words, None, use_it));
+        }
+        self.list.replace(Some(list));
+        self.status.replace(Some(card.status()));
+        card.add(&self.choice);
+        card.add(&self.entry);
+        card.add(&self.back);
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = self.list.borrow().as_ref().unwrap().rows();
+        rows.extend([&self.choice, &self.entry, &self.back].map(Clone::clone));
+        rows
+    }
+
+    fn searched(&self, text: &str) {
+        self.list.borrow().as_ref().unwrap().search(text);
+    }
+}
+
 const NONE: gdk::ModifierType = gdk::ModifierType::empty();
 
 /// Let GTK work until something is true, or give up after 3 seconds.
@@ -116,7 +196,8 @@ struct Test {
     host: Rc<Host>,
     menu: Rc<Sample>,
     folder: tempfile::TempDir,
-    homes: Rc<RefCell<u32>>,
+    /// What was opened of other programs' menus.
+    elsewhere: Rc<RefCell<Vec<String>>>,
 }
 
 impl Test {
@@ -129,23 +210,25 @@ impl Test {
             user_config: folder.path().to_owned(),
             root: folder.path().to_owned(),
             cache: folder.path().join("cache"),
+            home: folder.path().join("home"),
         };
         palette(&folder, "#102030");
-        let homes = Rc::new(RefCell::new(0));
-        let went = homes.clone();
+        let elsewhere = Rc::new(RefCell::new(Vec::new()));
+        let went = elsewhere.clone();
         let context = Context::new(
             test(&folder),
             None,
             |title, text| panic!("unexpected notification: {title}: {text}"),
-            move || *went.borrow_mut() += 1,
+            move |path| went.borrow_mut().push(path.to_owned()),
         );
         let host = Host::new(context);
         host.add::<Sample>();
+        host.add::<Finder>();
         Self {
             host,
             menu: MENU.take().unwrap(),
             folder,
-            homes,
+            elsewhere,
         }
     }
 
@@ -177,6 +260,28 @@ impl Test {
         let used = self.host.key(key, NONE);
         self.host.key_released(key);
         used
+    }
+
+    /// Open the other sample from this one, and return it.
+    fn finder(&self) -> Rc<Finder> {
+        assert!(self.host.open("finder"));
+        let menu = FINDER.with_borrow(|menu| menu.clone().unwrap());
+        let list = menu.list.borrow().as_ref().unwrap().content().clone();
+        wait("the list", || list.is_mapped() && list.height() > 100);
+        menu.log.take();
+        menu
+    }
+
+    fn context_select(&self, key: &str) {
+        let menu = FINDER.with_borrow(|menu| menu.clone().unwrap());
+        menu.context.select(key);
+        assert_eq!(selected_in(&menu), key);
+    }
+
+    fn type_text(&self, text: &str) {
+        for letter in text.chars() {
+            assert!(self.tap(gdk::Key::from_name(letter.to_string()).unwrap_or(gdk::Key::space)));
+        }
     }
 
     fn log(&self) -> Vec<String> {
@@ -354,11 +459,134 @@ fn toggling_opens_and_closes_one_window(test: &Test) {
 }
 
 fn back_goes_home(test: &Test) {
-    test.homes.replace(0);
     test.tap(gdk::Key::Up);
     test.tap(gdk::Key::Return);
-    assert_eq!(*test.homes.borrow(), 1);
+    assert_eq!(test.elsewhere.take(), ["control"]);
     assert_eq!(test.host.current(), None);
+}
+
+fn selected_in(menu: &Finder) -> String {
+    let rows = menu.rows();
+    let row = rows.iter().find(|row| row.is_selected());
+    row.unwrap().key().to_owned()
+}
+
+fn typing_searches(test: &Test) {
+    let menu = test.finder();
+    let keys = || -> Vec<String> { menu.rows().iter().map(|row| row.key().to_owned()).collect() };
+    assert_eq!(menu.rows().len(), 23);
+    test.type_text("even 1");
+    assert_eq!(selected_in(&menu), "row-10");
+    assert_eq!(
+        keys()[..5],
+        ["row-10", "row-12", "row-14", "row-16", "row-18"]
+    );
+    test.tap(gdk::Key::BackSpace);
+    test.tap(gdk::Key::BackSpace);
+    assert_eq!(keys().len(), 13);
+    // Esc clears the search first, and other shortcuts aren't text.
+    assert!(!test.host.key(gdk::Key::x, gdk::ModifierType::CONTROL_MASK));
+    test.tap(gdk::Key::Escape);
+    assert_eq!((keys().len(), test.host.current()), (23, Some("finder")));
+    test.type_text("q");
+    assert_eq!(keys(), ["choice", "entry", "back"]);
+    test.host.close();
+    test.finder();
+    assert_eq!(keys().len(), 23, "a new start");
+    test.tap(gdk::Key::Escape);
+    assert_eq!(test.host.current(), None);
+}
+
+fn lists_scroll_to_the_selected_row(test: &Test) {
+    let menu = test.finder();
+    let list = menu.list.borrow().clone().unwrap();
+    let scroller = list.content().ancestor(gtk::ScrolledWindow::static_type());
+    let scroller = scroller.and_downcast::<gtk::ScrolledWindow>().unwrap();
+    wait("the height", || scroller.height() == 144); // 120 for 18px text
+    let shown = |key: &str| {
+        let rows = menu.rows();
+        let row = rows.iter().find(|row| row.key() == key).unwrap();
+        let place = row.widget().compute_bounds(&scroller).unwrap();
+        place.y() >= 0.0 && place.y() + place.height() <= 144.5
+    };
+    assert!(shown("row-1") && !shown("row-20"));
+    for _ in 0..4 {
+        test.tap(gdk::Key::Up);
+    }
+    assert_eq!(selected_in(&menu), "row-20");
+    wait("the last row", || shown("row-20"));
+    assert!(!shown("row-1"));
+}
+
+fn choices_go_around(test: &Test) {
+    let menu = test.finder();
+    let options = ["a", "b", "c"].map(|value| (value.to_owned(), value.to_uppercase()));
+    menu.choice.set_options(options.to_vec(), "b");
+    test.context_select("choice");
+    for key in [
+        gdk::Key::Left,
+        gdk::Key::Left,
+        gdk::Key::Right,
+        gdk::Key::Return,
+    ] {
+        test.tap(key);
+    }
+    assert_eq!(
+        menu.log.take(),
+        ["choice a", "choice c", "choice a", "choice b"]
+    );
+    menu.choice.set_options(options[..1].to_vec(), "a");
+    test.tap(gdk::Key::Right);
+    assert!(menu.log.take().is_empty());
+    menu.choice.set_options(options.to_vec(), "gone");
+    test.tap(gdk::Key::Left);
+    assert_eq!(menu.log.take(), ["choice a"]);
+}
+
+fn entries_take_every_letter(test: &Test) {
+    let menu = test.finder();
+    test.context_select("entry");
+    menu.context.focus_selected();
+    assert!(!test.tap(gdk::Key::e), "the entry gets it, not the search");
+    assert!(!test.tap(gdk::Key::Left));
+    let entry = find(menu.entry.widget().upcast_ref(), &|w| w.is::<gtk::Entry>());
+    entry
+        .unwrap()
+        .downcast::<gtk::Entry>()
+        .unwrap()
+        .set_text("some text");
+    test.tap(gdk::Key::Return);
+    assert_eq!(menu.log.take(), ["typed some text"]);
+    test.tap(gdk::Key::Down);
+    menu.context.focus_selected();
+    test.type_text("o");
+    assert_eq!(selected_in(&menu), "row-1");
+}
+
+fn links_and_back(test: &Test) {
+    let menu = test.finder();
+    test.context_select("row-3");
+    test.tap(gdk::Key::Return);
+    assert_eq!(test.host.current(), Some("sample"));
+    test.tap(gdk::Key::Up);
+    test.tap(gdk::Key::Return);
+    // The menu that led there opens again. "sample" is none of its rows.
+    assert_eq!(
+        (test.host.current(), selected_in(&menu)),
+        (Some("finder"), "row-1".into())
+    );
+    test.context_select("row-4");
+    test.tap(gdk::Key::Return);
+    assert_eq!(test.host.current(), None);
+    assert_eq!(test.elsewhere.take(), ["finder/python"]);
+    // Another program says where Back leads.
+    assert!(test.host.open("control/finder/sample"));
+    for wanted in [Some("finder"), None] {
+        test.tap(gdk::Key::Up);
+        test.tap(gdk::Key::Return);
+        assert_eq!(test.host.current(), wanted);
+    }
+    assert_eq!(test.elsewhere.take(), ["control"]);
 }
 
 /// Send a click to a widget's own click handler, at a place inside the widget.
@@ -456,5 +684,10 @@ fn menus() {
         a_double_click_does_not_confirm,
         colors_come_from_the_palette,
         card_fits_at_every_text_size,
+        typing_searches,
+        lists_scroll_to_the_selected_row,
+        choices_go_around,
+        entries_take_every_letter,
+        links_and_back,
     );
 }

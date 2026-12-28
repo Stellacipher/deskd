@@ -8,6 +8,7 @@ use anyhow::Context;
 /// Passed around instead of looked up, so that tests can use a temporary folder.
 #[derive(Clone, Debug)]
 pub struct Paths {
+    pub home: PathBuf,
     /// deskd's settings, `~/.config/deskd`.
     pub config: PathBuf,
     /// What deskd writes for itself and Hyprland, `~/.local/state/deskd`.
@@ -37,6 +38,7 @@ impl Paths {
             cache: folder("XDG_CACHE_HOME", ".cache"),
             user_config,
             root: folder("DESKD_ROOT", "/"),
+            home,
         })
     }
 }

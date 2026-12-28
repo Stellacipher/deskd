@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{process, thread};
+use std::{fs, process, thread};
 
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
@@ -61,27 +61,42 @@ pub fn end_with_reader() {
     });
 }
 
-/// The file that a Python popup creates while it is open.
+/// The file that exists while a menu is open, for the field that opens it.
 pub struct Marker {
     file: PathBuf,
     changes: Option<OwnedFd>,
 }
 
 impl Marker {
-    pub fn new(paths: &Paths, popup: &str) -> Self {
-        let folder = paths.user_config.join("waybar/scripts/hyprbar");
-        let changes = watch(&folder);
+    pub fn new(paths: &Paths, menu: &str) -> Self {
+        let _ = fs::create_dir_all(&paths.state); // to watch it
+        let changes = watch(&paths.state);
         Self {
-            file: folder.join(format!(".{popup}-active")),
+            file: Self::file(paths, menu),
             changes: changes.ok(),
         }
+    }
+
+    fn file(paths: &Paths, menu: &str) -> PathBuf {
+        paths.state.join(format!("{menu}-open"))
+    }
+
+    /// Tell the field whether its menu is open.
+    pub fn set(paths: &Paths, menu: &str, open: bool) {
+        let file = Self::file(paths, menu);
+        // Without it the field only looks as if the menu were closed.
+        let _ = if open {
+            fs::create_dir_all(&paths.state).and_then(|()| fs::write(file, ""))
+        } else {
+            fs::remove_file(file)
+        };
     }
 
     pub fn is_there(&self) -> bool {
         self.file.exists()
     }
 
-    /// Wait until the popup opens or closes, or until a time. The time is one on the
+    /// Wait until the menu opens or closes, or until a time. The time is one on the
     /// wall clock, so this also ends right after a sleep that lasted past it, and
     /// when the clock is set.
     pub fn wait(&self, until: SystemTime) -> io::Result<()> {

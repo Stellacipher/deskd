@@ -15,12 +15,16 @@ use gtk4::glib::{self, translate::IntoGlib};
 use gtk4::prelude::*;
 
 use crate::keys::Held;
+use crate::list::scroll_to;
 use crate::look::Look;
-use crate::menu::{Card, Context, Menu};
+use crate::menu::{Arrow, Card, Context, HOME, Menu};
 use crate::rows::{Row, Used};
 use crate::style::Style;
-use crate::window::MenuWindow;
+use crate::window::{MenuWindow, screen};
 
+const OTHER_SHORTCUTS: ModifierType = ModifierType::CONTROL_MASK
+    .union(ModifierType::ALT_MASK)
+    .union(ModifierType::SUPER_MASK);
 /// The bar's height when Hyprland can't be asked.
 const DEFAULT_BAR_HEIGHT: i32 = 29;
 
@@ -30,12 +34,18 @@ pub struct Host {
     style: Style,
     menus: RefCell<Vec<Rc<Entry>>>,
     current: RefCell<Option<Rc<Entry>>>,
+    /// The menus that led to the open one, for Back.
+    parents: RefCell<Vec<String>>,
     held: RefCell<Held>,
     events: RefCell<Option<glib::JoinHandle<()>>>,
     /// The mistakes in settings files that were reported and are still there.
     mistakes: RefCell<Vec<ConfigError>>,
     checks: RefCell<Vec<Check>>,
+    look_followers: RefCell<Vec<LookFollower>>,
 }
+
+/// Gets every look that is used.
+type LookFollower = Box<dyn Fn(&Look)>;
 
 /// Finds the mistake in a settings file that no menu reads.
 type Check = Box<dyn Fn() -> Option<ConfigError>>;
@@ -54,6 +64,13 @@ trait AnyMenu {
     fn rows(&self) -> Vec<Row>;
     fn opened(&self);
     fn closed(&self);
+    fn first(&self) -> Option<String>;
+    fn searched(&self, text: &str);
+    fn can_search(&self) -> bool;
+    fn key(&self, row: Option<&Row>, key: Key) -> bool;
+    fn beside(&self, row: &Row, arrow: Arrow) -> Option<String>;
+    fn wheel(&self, by: i32);
+    fn fit(&self, look: &Look);
     fn reload(&self) -> Result<(), ConfigError>;
 }
 
@@ -74,6 +91,34 @@ impl<M: Menu> AnyMenu for Loaded<M> {
 
     fn closed(&self) {
         self.menu.closed();
+    }
+
+    fn first(&self) -> Option<String> {
+        self.menu.first()
+    }
+
+    fn searched(&self, text: &str) {
+        self.menu.searched(text);
+    }
+
+    fn can_search(&self) -> bool {
+        self.menu.can_search()
+    }
+
+    fn key(&self, row: Option<&Row>, key: Key) -> bool {
+        self.menu.key(row, key)
+    }
+
+    fn beside(&self, row: &Row, arrow: Arrow) -> Option<String> {
+        self.menu.beside(row, arrow)
+    }
+
+    fn wheel(&self, by: i32) {
+        self.menu.wheel(by);
+    }
+
+    fn fit(&self, look: &Look) {
+        self.menu.fit(look);
     }
 
     fn reload(&self) -> Result<(), ConfigError> {
@@ -97,17 +142,21 @@ impl Host {
         let look: Look = config::load(&look_file(&context)).unwrap_or_default();
         let style = Style::new(context.paths.user_config.join("waybar/colors.css"));
         style.refresh(&look);
-        Rc::new(Self {
+        let host = Rc::new(Self {
             context,
             look: RefCell::new(look),
             style,
             menus: RefCell::default(),
             current: RefCell::default(),
+            parents: RefCell::default(),
             held: RefCell::default(),
             events: RefCell::default(),
             mistakes: RefCell::default(),
             checks: RefCell::default(),
-        })
+            look_followers: RefCell::default(),
+        });
+        host.context.set_host(&host);
+        host
     }
 
     /// Build a menu, hidden.
@@ -118,10 +167,13 @@ impl Host {
         let config = RefCell::new(config);
 
         let look = self.look.borrow();
-        let window = MenuWindow::new(look.menus.edge, M::ALONG, M::WIDTH);
+        let window = MenuWindow::new(look.menus.edge, M::ALONG, M::WIDTH, M::PART);
         let card = Card::new(window.content.clone(), Rc::downgrade(self));
         menu.build(&card);
+        self.style.add(M::CSS);
+        self.style.refresh(&look);
         window.resize(&look);
+        menu.fit(&look);
         self.connect(&window);
         window.prepare();
         self.menus.borrow_mut().push(Rc::new(Entry {
@@ -166,6 +218,16 @@ impl Host {
             }
         });
         window.add_controller(press);
+
+        let wheel = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::VERTICAL);
+        let host = Rc::downgrade(self);
+        wheel.connect_scroll(move |_, _, by| {
+            if let Some(open) = host.upgrade().and_then(|host| host.entry()) {
+                open.menu.wheel(if by > 0.0 { 1 } else { -1 });
+            }
+            glib::Propagation::Proceed
+        });
+        window.add_controller(wheel);
     }
 
     /// The names of all menus.
@@ -199,8 +261,44 @@ impl Host {
         self.style.refresh(&look);
         for menu in &*self.menus.borrow() {
             menu.window.resize(&look);
+            menu.menu.fit(&look);
+        }
+        for follower in &*self.look_followers.borrow() {
+            follower(&look);
         }
         self.look.replace(look);
+        self.fit();
+    }
+
+    pub fn look(&self) -> Look {
+        self.look.borrow().clone()
+    }
+
+    /// Use changed theme colors.
+    pub fn refresh_style(&self) {
+        self.style.refresh(&self.look.borrow());
+    }
+
+    /// Size the open menu's lists.
+    pub(crate) fn fit(&self) {
+        if let Some(open) = self.entry() {
+            let look = self.look();
+            open.menu.fit(&look);
+            open.card.fit(&look, screen().1 - self.bar_height());
+        }
+    }
+
+    fn bar_height(&self) -> i32 {
+        let hypr = self.context.hypr.as_ref();
+        hypr.map_or(DEFAULT_BAR_HEIGHT, |hypr| hypr.bar_height())
+    }
+
+    /// Pass on every new look, starting with the one in look.toml now.
+    pub fn follow_look(&self, follower: impl Fn(&Look) + 'static) {
+        if let Ok(look) = Look::load(&self.context.paths) {
+            follower(&look);
+        }
+        self.look_followers.borrow_mut().push(Box::new(follower));
     }
 
     /// Also report the mistakes that this finds.
@@ -247,8 +345,55 @@ impl Host {
         }
     }
 
-    /// Open a menu in place of any other. Returns whether there is such a menu.
-    pub fn open(self: &Rc<Self>, name: &str) -> bool {
+    /// Open a menu in place of any other. It can follow the menus that lead to it, as in
+    /// `control/settings/theme`. Returns whether there is such a menu.
+    pub fn open(self: &Rc<Self>, path: &str) -> bool {
+        let mut parents: Vec<String> = path.split('/').map(str::to_owned).collect();
+        let name = parents.pop().unwrap_or_default();
+        let found = self.show(&name);
+        if found {
+            self.parents.replace(parents);
+        }
+        found
+    }
+
+    /// Open a menu with this row selected.
+    pub fn open_at(self: &Rc<Self>, path: &str, row: &str) -> bool {
+        let found = self.open(path);
+        if found {
+            self.select_key(row);
+        }
+        found
+    }
+
+    /// Open a menu, which may be another program's, from the open one.
+    pub(crate) fn go_to(self: &Rc<Self>, name: &str) {
+        let mut path = self.parents.borrow().clone();
+        path.extend(self.current().map(str::to_owned));
+        path.push(name.to_owned());
+        self.open_anywhere(&path.join("/"));
+    }
+
+    fn open_anywhere(self: &Rc<Self>, path: &str) {
+        if !self.open(path) {
+            self.close();
+            self.context.open_elsewhere(path);
+        }
+    }
+
+    fn go_back(self: &Rc<Self>) {
+        let from = self.current();
+        let mut path = self.parents.borrow().clone();
+        if path.is_empty() {
+            path.push(HOME.to_owned());
+        }
+        self.open_anywhere(&path.join("/"));
+        if let Some(from) = from {
+            self.select_key(from);
+        }
+    }
+
+    fn show(self: &Rc<Self>, name: &str) -> bool {
         let Some(menu) = self.find(name) else {
             return false;
         };
@@ -265,12 +410,17 @@ impl Host {
         close_rofi();
         self.style.refresh(&self.look.borrow());
         menu.card.set_status("");
-        menu.menu.opened();
-        let hypr = self.context.hypr.as_ref();
-        menu.window
-            .show(hypr.map_or(DEFAULT_BAR_HEIGHT, |hypr| hypr.bar_height()));
         self.current.replace(Some(menu.clone()));
-        let first = menu.menu.rows()[0].key().to_owned();
+        self.set_search(&menu, "");
+        menu.menu.opened();
+        let host = Rc::downgrade(self);
+        menu.window.show(self.bar_height(), move || {
+            if let Some(host) = host.upgrade() {
+                host.fit();
+                host.scroll_to_selected();
+            }
+        });
+        let first = menu.menu.first().unwrap_or_default();
         self.select(&menu, &first);
         self.watch_layers();
         true
@@ -309,12 +459,8 @@ impl Host {
     fn select(&self, menu: &Entry, key: &str) {
         let rows = menu.menu.rows();
         // The selected row may have gone away.
-        let key = rows
-            .iter()
-            .find(|row| row.key() == key)
-            .unwrap_or(&rows[0])
-            .key()
-            .to_owned();
+        let found = rows.iter().find(|row| row.key() == key).or(rows.first());
+        let key = found.map(|row| row.key().to_owned()).unwrap_or_default();
         for row in &rows {
             row.set_selected(row.key() == key);
             if row.key() != key {
@@ -324,16 +470,80 @@ impl Host {
         menu.selected.replace(key);
     }
 
-    fn activate(&self, menu: &Entry, row: &Row) {
+    /// Select a row of the open menu, and scroll to it.
+    pub(crate) fn select_key(&self, key: &str) {
+        if let Some(menu) = self.entry() {
+            self.select(&menu, key);
+            self.scroll_to_selected();
+        }
+    }
+
+    pub(crate) fn rows_changed(&self) {
+        if let Some(menu) = self.entry() {
+            let selected = menu.selected.borrow().clone();
+            self.select(&menu, &selected);
+        }
+    }
+
+    fn scroll_to_selected(&self) {
+        let rows = self.entry().map(|menu| menu.menu.rows());
+        let mut rows = rows.into_iter().flatten();
+        if let Some(row) = rows.find(|row| row.is_selected()) {
+            scroll_to(row.widget().upcast_ref());
+        }
+    }
+
+    pub(crate) fn focus_selected(&self) {
+        let Some(menu) = self.entry() else { return };
+        GtkWindowExt::set_focus(&menu.window.window, None::<&gtk4::Widget>);
+        let rows = menu.menu.rows();
+        if let Some(row) = rows.iter().find(|row| row.is_selected()) {
+            row.focus();
+        }
+    }
+
+    fn set_search(&self, menu: &Entry, text: &str) {
+        if menu.card.searching().is_some() {
+            menu.card.set_search(text);
+            menu.menu.searched(text);
+            self.select(menu, "");
+        }
+    }
+
+    /// Add a key to the search. Returns whether it was one for it.
+    fn search(&self, menu: &Entry, rows: &[Row], key: Key, state: ModifierType) -> bool {
+        let Some(mut text) = menu.card.searching().filter(|_| menu.menu.can_search()) else {
+            return false;
+        };
+        if state.intersects(OTHER_SHORTCUTS) {
+            return false;
+        }
+        let letter = key.to_unicode().filter(|letter| !letter.is_control());
+        match (key, letter) {
+            (Key::BackSpace, _) => {
+                if text.pop().is_none() {
+                    return true;
+                }
+            }
+            (Key::Escape, _) if text.is_empty() => return false,
+            (Key::Escape, _) => text.clear(),
+            (_, Some(' ')) if text.is_empty() => return false,
+            // Answers a question.
+            (_, Some('y' | 'Y' | 'n' | 'N')) if rows.iter().any(Row::is_armed) => return false,
+            (_, Some(letter)) => text.push(letter),
+            _ => return false,
+        }
+        self.set_search(menu, &text);
+        true
+    }
+
+    fn activate(self: &Rc<Self>, menu: &Entry, row: &Row) {
         match row.activate() {
             Used::Done => {}
             Used::Say(text) => menu.card.set_status(&text),
-            Used::GoBack => {
-                self.close();
-                self.context.go_home();
-            }
+            Used::GoBack => self.go_back(),
         }
-        if row.is_enabled() {
+        if row.is_enabled() || self.current() != Some(menu.name) {
             return;
         }
         // Using it disabled it.
@@ -341,11 +551,11 @@ impl Host {
         self.select(menu, &selected);
     }
 
-    pub(crate) fn click(&self, row: &Row, presses: i32) {
+    pub(crate) fn click(self: &Rc<Self>, row: &Row, presses: i32) {
         let Some(menu) = self.entry() else { return };
         // A double click must not count as the second press of a confirmation, and
         // clicking into an open entry must not submit it.
-        if (presses > 1 && row.is_armed()) || row.is_typing() {
+        if (presses > 1 && row.is_armed()) || row.takes_text() {
             return;
         }
         self.select(&menu, row.key());
@@ -353,27 +563,56 @@ impl Host {
     }
 
     /// Handle a key press. Returns whether it was used.
-    pub fn key(&self, key: Key, state: ModifierType) -> bool {
+    pub fn key(self: &Rc<Self>, key: Key, state: ModifierType) -> bool {
         let Some(menu) = self.entry() else {
             return false;
         };
         let rows = menu.menu.rows();
         let at = rows.iter().position(|row| row.is_selected()).unwrap_or(0);
-        let row = &rows[at];
+        let row = rows.get(at);
+        let typing = row.is_some_and(Row::is_typing)
+            || GtkWindowExt::focus(&menu.window.window)
+                .is_some_and(|focus| focus.is::<gtk4::Text>());
+        if !typing && self.search(&menu, &rows, key, state) {
+            return true;
+        }
+        let arrow = match key {
+            Key::Up => Some(Arrow::Up),
+            Key::Down => Some(Arrow::Down),
+            Key::Left if !typing => Some(Arrow::Left),
+            Key::Right if !typing => Some(Arrow::Right),
+            _ => None,
+        };
+        if let (Some(row), Some(arrow)) = (row, arrow)
+            && let Some(to) = menu.menu.beside(row, arrow)
+        {
+            self.select_key(&to);
+            return true;
+        }
+        if (!typing || key == Key::Escape) && menu.menu.key(row, key) {
+            return true;
+        }
+        let Some(row) = row else {
+            let escape = key == Key::Escape;
+            if escape {
+                self.close();
+            }
+            return escape;
+        };
         match key {
             Key::Escape if row.is_typing() => {
                 row.reset();
                 menu.card.set_status("");
             }
             Key::Escape => self.close(),
-            Key::Up => self.select(&menu, rows[(at + rows.len() - 1) % rows.len()].key()),
-            Key::Down => self.select(&menu, rows[(at + 1) % rows.len()].key()),
+            Key::Up => self.select_key(rows[(at + rows.len() - 1) % rows.len()].key()),
+            Key::Down => self.select_key(rows[(at + 1) % rows.len()].key()),
             Key::Return | Key::KP_Enter => {
                 if !self.press(key) {
                     self.activate(&menu, row);
                 }
             }
-            _ if row.is_typing() => return false,
+            _ if typing => return false,
             Key::Left => row.adjust(-1),
             Key::Right => row.adjust(1),
             _ => return self.use_letter(&menu, &rows, row, key, state),
@@ -383,15 +622,14 @@ impl Host {
 
     /// Answer a confirmation with Y or N, or use the row with this letter.
     fn use_letter(
-        &self,
+        self: &Rc<Self>,
         menu: &Entry,
         rows: &[Row],
         selected: &Row,
         key: Key,
         state: ModifierType,
     ) -> bool {
-        let others = ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK;
-        if state.intersects(others) {
+        if state.intersects(OTHER_SHORTCUTS) {
             return false;
         }
         let key = key.to_lower();

@@ -164,7 +164,9 @@ dependencies = [
  "deskd-audio",
  "deskd-bar",
  "deskd-calendar",
+ "deskd-control",
  "deskd-core",
+ "deskd-look",
  "deskd-media",
  "deskd-pointer",
  "deskd-power",
@@ -198,7 +200,19 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
  "jiff",
+]
+
+[[package]]
+name = "deskd-control"
+version = "0.1.0"
+dependencies = [
+ "deskd-core",
+ "deskd-media",
+ "deskd-testing",
+ "deskd-ui",
 ]
 
 [[package]]
@@ -212,6 +226,20 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "deskd-look"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -257,6 +285,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskd-testing"
+version = "0.1.0"
+dependencies = [
+ "deskd-core",
+ "deskd-ui",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "deskd-ui"
 version = "0.1.0"
 dependencies = [
@@ -274,6 +312,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "jiff",
+ "serde_json",
 ]
 
 [[package]]

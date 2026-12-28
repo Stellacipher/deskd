@@ -2,14 +2,18 @@
 
 use std::io::ErrorKind;
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
+use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
 use deskd_core::{field, ipc};
+use deskd_look::theme;
+use deskd_look::wallpaper::{self, Target};
 use deskd_media::Button;
 use deskd_power::log::{sample, totals};
 use deskd_power::warn;
@@ -33,7 +37,12 @@ enum Command {
     /// Open a menu, or close it if it is open
     Toggle { menu: String },
     /// Open a menu
-    Open { menu: String },
+    Open {
+        /// Its name, which can follow the menus that Back leads to: control/settings/theme
+        menu: String,
+        /// The row to select
+        row: Option<String>,
+    },
     /// Print a field for Waybar whenever it changes
     Bar { field: Field },
     /// Change the volume, or mute the speakers
@@ -42,6 +51,14 @@ enum Command {
     Mic { change: Mic },
     /// Change the screen's brightness
     Brightness { change: Brightness },
+    /// Switch to a theme of themes.toml
+    Theme { name: String },
+    /// Set the image of the desktop or the lock screen
+    Wallpaper {
+        target: Wallpaper,
+        /// An image, or nothing for a random one from ~/Pictures/Wallpapers
+        image: Option<PathBuf>,
+    },
     /// Do something with the player
     Media { action: Media },
     /// Open or close the notification panel
@@ -98,6 +115,14 @@ enum Brightness {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum Wallpaper {
+    Desktop,
+    Lockscreen,
+    /// Give both an image if their link is broken; for when the desktop starts
+    Repair,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Media {
     /// Bring its window to the front
     Raise,
@@ -130,7 +155,7 @@ enum ConfigCommand {
 fn main() -> ExitCode {
     let result = match Arguments::parse().command {
         Command::Toggle { menu } => ask(&format!("toggle {menu}")),
-        Command::Open { menu } => ask(&format!("open {menu}")),
+        Command::Open { menu, row } => ask(&format!("open {menu} {}", row.unwrap_or_default())),
         Command::Bar { field } => run_field(field),
         Command::Volume { change: Volume::Up } => deskd_audio::change_volume(true),
         Command::Volume {
@@ -143,6 +168,9 @@ fn main() -> ExitCode {
         Command::Brightness { change } => {
             deskd_power::change_brightness(matches!(change, Brightness::Up))
         }
+        Command::Theme { name } => Paths::from_env()
+            .and_then(|paths| theme::switch(&paths, Hypr::from_env().as_ref(), &name)),
+        Command::Wallpaper { target, image } => set_wallpaper(target, image.as_deref()),
         Command::Media {
             action: Media::Raise,
         } => deskd_media::raise(),
@@ -160,6 +188,22 @@ fn main() -> ExitCode {
             eprintln!("deskd: {error:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn set_wallpaper(target: Wallpaper, image: Option<&Path>) -> Result<()> {
+    let (paths, hypr) = (Paths::from_env()?, Hypr::from_env());
+    let target = match target {
+        Wallpaper::Desktop => Target::Desktop,
+        Wallpaper::Lockscreen => Target::Lockscreen,
+        Wallpaper::Repair => {
+            wallpaper::repair(&paths);
+            return Ok(());
+        }
+    };
+    match image {
+        Some(image) => wallpaper::set(&paths, hypr.as_ref(), target, image),
+        None => wallpaper::set_random(&paths, hypr.as_ref(), target),
     }
 }
 

@@ -23,10 +23,12 @@ pub struct MenuWindow {
     pub content: gtk4::Box,
     reveal: gtk4::Revealer,
     width: i32,
+    /// Of the screen, instead of `width`.
+    part: Option<f64>,
 }
 
 impl MenuWindow {
-    pub fn new(edge: Edge, along: Along, width: i32) -> Self {
+    pub fn new(edge: Edge, along: Along, width: i32, part: Option<f64>) -> Self {
         let window = gtk4::Window::builder().decorated(false).build();
         if gtk4_layer_shell::is_supported() {
             window.init_layer_shell();
@@ -68,15 +70,17 @@ impl MenuWindow {
             content,
             reveal,
             width,
+            part,
         }
     }
 
     /// Fit the parts sized in code to the look.
     pub fn resize(&self, look: &Look) {
-        let screen = gdk::Display::default()
-            .and_then(|display| display.monitors().item(0).and_downcast::<gdk::Monitor>())
-            .map_or(i32::MAX, |monitor| monitor.geometry().width());
-        let width = look.px(self.width.into()).min(screen - 2 * SIDE_GAP);
+        let screen = screen().0;
+        let width = match self.part {
+            Some(part) => (f64::from(screen) * part) as i32,
+            None => look.px(self.width.into()).min(screen - 2 * SIDE_GAP),
+        };
         self.content.set_size_request(width, -1);
         self.reveal.set_transition_duration(look.slide_ms());
     }
@@ -89,7 +93,8 @@ impl MenuWindow {
         self.window.set_visible(false);
     }
 
-    pub fn show(&self, bar_height: i32) {
+    /// `fit` sizes the contents, once they have their styles.
+    pub fn show(&self, bar_height: i32, fit: impl Fn() + 'static) {
         if self.window.is_layer_window() {
             self.window.set_margin(Side::Top, bar_height);
         }
@@ -104,6 +109,7 @@ impl MenuWindow {
             if frames.get() < 3 {
                 return glib::ControlFlow::Continue;
             }
+            fit();
             reveal.set_reveal_child(true);
             glib::ControlFlow::Break
         });
@@ -121,6 +127,15 @@ impl MenuWindow {
             .compute_bounds(&self.window)
             .is_some_and(|card| card.contains_point(&graphene::Point::new(x as f32, y as f32)))
     }
+}
+
+/// The size of the screen.
+pub fn screen() -> (i32, i32) {
+    gdk::Display::default()
+        .and_then(|display| display.monitors().item(0).and_downcast::<gdk::Monitor>())
+        .map_or((1280, 800), |monitor| {
+            (monitor.geometry().width(), monitor.geometry().height())
+        })
 }
 
 trait KeyboardIfSupported {

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 use serde::de::DeserializeOwned;
-use toml_edit::{DocumentMut, Item, Table};
+pub use toml_edit::Value;
+use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 /// A settings file that can't be used, and where the mistake is.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +62,7 @@ impl fmt::Display for ConfigError {
 }
 
 pub enum Change {
-    Set(toml_edit::Value),
+    Set(Value),
     Remove,
 }
 
@@ -79,21 +80,31 @@ pub fn load<T: DeserializeOwned + Default>(path: &Path) -> Result<T, ConfigError
         .map_err(|error| ConfigError::at(path, &text, error.span(), error.message()))
 }
 
-/// Change single keys, given as (table, key), and keep the rest of the file.
+/// Change single keys, given as (table, key), and keep the rest of the file. An empty
+/// table is the top of the file, and "a.b" is table b in a.
 pub fn edit(path: &Path, changes: &[(&str, &str, Change)]) -> Result<(), ConfigError> {
     let text = read(path)?;
     let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
         ConfigError::at(path, &text, error.span(), error.message())
     })?;
     for (table, key, change) in changes {
-        if matches!(change, Change::Remove) && !document.contains_key(table) {
+        let names = table.split('.').filter(|name| !name.is_empty());
+        let mut keys: &mut dyn TableLike = document.as_table_mut();
+        if matches!(change, Change::Remove) && !has_table(keys, names.clone()) {
             continue;
         }
-        let keys = document
-            .entry(table)
-            .or_insert(Item::Table(Table::new()))
-            .as_table_like_mut()
-            .ok_or_else(|| ConfigError::new(path, format!("{table} should be a table")))?;
+        for name in names {
+            keys = keys
+                .entry(name)
+                .or_insert_with(|| {
+                    let mut table = Table::new();
+                    // No line for a table that only holds others.
+                    table.set_implicit(true);
+                    Item::Table(table)
+                })
+                .as_table_like_mut()
+                .ok_or_else(|| ConfigError::new(path, format!("{table} should be a table")))?;
+        }
         match change {
             Change::Remove => {
                 keys.remove(key);
@@ -108,6 +119,14 @@ pub fn edit(path: &Path, changes: &[(&str, &str, Change)]) -> Result<(), ConfigE
         }
     }
     write_atomic(path, &document.to_string()).map_err(|error| ConfigError::new(path, error))
+}
+
+fn has_table<'a>(table: &dyn TableLike, mut names: impl Iterator<Item = &'a str>) -> bool {
+    let Some(name) = names.next() else {
+        return true;
+    };
+    let inner = table.get(name).and_then(Item::as_table_like);
+    inner.is_some_and(|inner| has_table(inner, names))
 }
 
 /// Replace a file in one step, so that nobody reads half of it.
@@ -204,6 +223,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "[t]\nb = 2\n");
+    }
+
+    #[test]
+    fn edit_reaches_the_top_and_tables_in_tables() {
+        let (_folder, path) = sample("# top\n[t]\na = 1\n");
+        let remove = |table, key| (table, key, Change::Remove);
+        edit(
+            &path,
+            &[
+                ("", "name", Change::Set("x".into())),
+                ("u.v", "a", Change::Set(1.into())),
+                remove("u.w", "a"),
+                remove("t.a", "a"),
+            ],
+        )
+        .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "name = \"x\"\n# top\n[t]\na = 1\n\n[u.v]\na = 1\n");
+        edit(&path, &[remove("u.v", "a"), remove("", "name")]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# top\n[t]\na = 1\n\n[u.v]\n"
+        );
     }
 
     #[test]

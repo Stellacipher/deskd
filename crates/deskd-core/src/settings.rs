@@ -11,6 +11,22 @@ use crate::paths::Paths;
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub weather: Weather,
+    pub bar: Bar,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Bar {
+    /// Whether the pointer at the top edge shows the bar over a fullscreen window.
+    pub over_fullscreen: bool,
+}
+
+impl Default for Bar {
+    fn default() -> Self {
+        Self {
+            over_fullscreen: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

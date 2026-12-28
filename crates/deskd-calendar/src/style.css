@@ -1,0 +1,29 @@
+.cal-head { margin-bottom: 14px; }
+.cal-month { font-size: 22px; font-weight: 700; color: @text; }
+
+button.cal-turn {
+  background: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 20px;
+  color: @subtext;
+  font-size: 26px;
+}
+button.cal-turn:hover { color: @blue; background: none; }
+
+.cal-name { color: @overlay; font-size: 15px; font-weight: 600; padding-bottom: 8px; }
+.cal-week { color: @overlay; font-size: 12px; }
+.cal-day { min-width: 58px; min-height: 58px; color: @text; font-size: 17px; }
+.cal-day.dim { color: @overlay; }
+.cal-day.today { background: @blue; color: @base; border-radius: 29px; font-weight: 700; }
+
+.cal-date {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid @barBorder;
+  color: @subtext;
+  font-size: 14px;
+}

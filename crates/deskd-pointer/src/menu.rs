@@ -46,6 +46,7 @@ fn speed_row(menu: &Weak<PointerMenu>, key: &str, text: &str, pick: Pick<Speed>)
         highest: HIGHEST,
         step: |value, by| Speed::try_from(value).map_or(value, |speed| speed.step(by).get()),
         parse: |text| Speed::parse(text).map(Speed::get),
+        show: |value| format!("{value:?}"), // 1.0, not 1
     };
     let menu = menu.clone();
     Row::number(key, text, spec, move |value| {
