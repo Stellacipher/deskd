@@ -70,6 +70,16 @@ log "Settings"
 "$DESKD" import | sed 's/^/    /' || note "Old settings weren't taken over"
 "$DESKD" config check || note "Fix these; until then deskd uses defaults for them"
 
+hooks=${XDG_CONFIG_HOME:-$HOME/.config}/deskd/hooks/theme.d
+unused=()
+for example in examples/hooks/theme.d/*; do
+    [[ -e $hooks/${example##*/} ]] || unused+=("${example##*/}")
+done
+if ((${#unused[@]})); then
+    note "Apps that can follow the theme with an example hook: ${unused[*]}"
+    note "To use one: mkdir -p $hooks && cp $PWD/examples/hooks/theme.d/NAME $hooks/"
+fi
+
 log "Starting"
 if ! systemctl --user show-environment | grep -q '^WAYLAND_DISPLAY='; then
     note "No desktop is running, so it starts at the next login"

@@ -92,13 +92,12 @@ lockscreen = "~/Pictures/Wallpapers/b.png"
 ```
 
 ```toml
-# themes.toml: needs waybar/colors-NAME.css, hypr/themes/NAME.lua, and PALETTE.toml and
-# PALETTE.rasi for Alacritty and rofi
+# themes.toml: needs waybar/colors-NAME.css and hypr/themes/NAME.lua
 [nord]
 label = "Nord"
 mode = "dark"         # or light
-zed = "Nord Dark"     # optional
-palette = "nord"      # optional: the name, if not the theme's
+[nord.extra]          # optional: anything your theme hooks need
+zed = "Nord Dark"
 ```
 
 ```toml
@@ -134,6 +133,36 @@ off = ["window.float"]
 keys = "MOD + G"
 name = "Notes"
 command = "gedit"
+```
+
+## Theme hooks
+
+deskd switches Hyprland, Waybar, the wallpaper and the desktop's light or dark setting.
+Other apps follow the theme through your own scripts. After each switch, deskd runs the
+executable files in `~/.config/deskd/hooks/theme.d`, one at a time in order of name.
+
+| Variable | Holds |
+|---|---|
+| `DESKD_THEME` | the theme's name in themes.toml, `nord` |
+| `DESKD_MODE` | `light` or `dark` |
+| `DESKD_EXTRA_*` | each key of the theme's `extra`, in capitals: `DESKD_EXTRA_ZED` |
+
+```sh
+#!/bin/sh
+# ~/.config/deskd/hooks/theme.d/kitty
+ln -sf "themes/$DESKD_THEME.conf" ~/.config/kitty/theme.conf
+pkill -USR1 -x kitty || true
+```
+
+A hook that fails, or takes over 10 seconds and is ended, is named where you switched; the
+theme stays switched. Hooks can run more than once for the same theme.
+
+There are examples for Alacritty, GTK 3 with Nautilus, rofi, swaync and Zed. Each says what
+it needs. To use one:
+
+```sh
+mkdir -p ~/.config/deskd/hooks/theme.d
+cp examples/hooks/theme.d/zed ~/.config/deskd/hooks/theme.d/
 ```
 
 ## Development
