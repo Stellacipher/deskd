@@ -6,20 +6,18 @@ and the [trial's results](docs/trial-results.md).
 
 ## Install
 
-Building needs `gtk4-devel` and `gtk4-layer-shell-devel`.
-
 ```sh
-cargo install --path crates/deskd --locked
-install -Dm644 systemd/deskd.service ~/.local/share/systemd/user/deskd.service
-systemctl --user daemon-reload
-systemctl --user enable --now deskd
-deskd toggle pointer
+scripts/install.sh           # with --system it first installs the packages it needs (dnf)
+deskd toggle control
 ```
+
+This builds deskd into `~/.cargo/bin`, installs its systemd unit, takes over old settings and
+starts it. Run it again to update. Rust has to be there already, from rustup. The dotfiles'
+`bootstrap.sh` runs it too, and enables the timers for the battery and updates.
 
 The daemon takes over the old scripts' settings when it starts; `deskd import` does the
 same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
 `~/.local/state/deskd/hypr`, which Hyprland's Lua configuration has to read.
-After installing a new build: `systemctl --user restart deskd`.
 
 ## Menus
 
