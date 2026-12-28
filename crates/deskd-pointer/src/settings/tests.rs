@@ -73,6 +73,7 @@ fn paths(folder: &tempfile::TempDir) -> Paths {
         config: folder.path().join("config/deskd"),
         state: folder.path().join("state"),
         user_config: folder.path().join("config"),
+        root: folder.path().join("root"),
     }
 }
 
@@ -280,6 +281,43 @@ fn saves_without_hyprland() {
             with_scroll(3.0)
         );
     }
+}
+
+#[test]
+fn finds_connected_trackpads() {
+    let home = Home::new(r#"{"mice":[{"name":"some-pad"},{"name":"usb-mouse"}]}"#);
+    let root = home.folder.path().join("root");
+    for (event, number, name, touchpad) in [
+        ("event1", "13:65", "Some Pad", 1),
+        ("event2", "13:66", "USB Mouse", 0),
+    ] {
+        home.write(
+            root.join("sys/class/input").join(event).join("dev"),
+            &format!("{number}\n"),
+        );
+        home.write(
+            root.join("sys/class/input").join(event).join("device/name"),
+            &format!("{name}\n"),
+        );
+        home.write(
+            root.join(format!("run/udev/data/c{number}")),
+            &format!("E:ID_INPUT_TOUCHPAD={touchpad}\n"),
+        );
+    }
+    assert_eq!(home.store.connected_trackpads(), ["some-pad"]);
+}
+
+#[test]
+fn sync_catches_up_with_the_toml() {
+    let home = Home::new("ok");
+    // Without a TOML, Hyprland keeps using its own defaults or the Python menu's file.
+    home.store.sync(&PointerConfig::default(), &[]).unwrap();
+    assert!(!home.state().exists());
+    home.write(home.toml(), "[mouse]\nscroll = 2.0\n");
+    home.store.sync(&with_scroll(2.0), &[]).unwrap();
+    home.store.sync(&with_scroll(2.0), &[]).unwrap();
+    assert_eq!(home.evals(), 1, "nothing changed the second time");
+    assert_eq!(home.store.last_applied(), Some(with_scroll(2.0)));
 }
 
 #[test]

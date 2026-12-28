@@ -245,6 +245,29 @@ impl Store {
         parse_old(&fs::read_to_string(self.state()).unwrap_or_default()).1
     }
 
+    /// The settings Hyprland got last, if any.
+    pub fn last_applied(&self) -> Option<PointerConfig> {
+        Some(parse_old(&fs::read_to_string(self.state()).ok()?).0)
+    }
+
+    /// The trackpads connected now, by the names Hyprland uses.
+    pub fn connected_trackpads(&self) -> Vec<String> {
+        let mice = self.hypr.as_ref().and_then(|hypr| hypr.mice().ok());
+        match_trackpads(
+            &kernel_trackpads(&self.paths.root),
+            &mice.unwrap_or_default(),
+        )
+    }
+
+    /// Apply what changed in the TOML while deskd wasn't running.
+    pub fn sync(&self, config: &PointerConfig, trackpads: &[String]) -> Result<(), String> {
+        let applied = fs::read_to_string(self.state()).unwrap_or_default();
+        if !self.toml().exists() || applied == render(config, trackpads) {
+            return Ok(());
+        }
+        self.apply(config, trackpads)
+    }
+
     /// Hand the settings to Hyprland. If it refuses them, the old ones return.
     pub fn apply(&self, config: &PointerConfig, trackpads: &[String]) -> Result<(), String> {
         self.replace_state(config, trackpads).map(|_| ())
@@ -374,14 +397,9 @@ fn plain(name: &str) -> String {
     plain
 }
 
-/// The trackpads connected now, by the names Hyprland uses.
-pub fn connected_trackpads(hypr: &Hypr) -> Vec<String> {
-    match_trackpads(&kernel_trackpads(), &hypr.mice().unwrap_or_default())
-}
-
 /// The names of the input devices that udev marks as touchpads.
-fn kernel_trackpads() -> Vec<String> {
-    let devices = fs::read_dir("/sys/class/input")
+fn kernel_trackpads(root: &Path) -> Vec<String> {
+    let devices = fs::read_dir(root.join("sys/class/input"))
         .into_iter()
         .flatten()
         .flatten();
@@ -389,7 +407,8 @@ fn kernel_trackpads() -> Vec<String> {
         .filter(|device| device.file_name().to_string_lossy().starts_with("event"))
         .filter_map(|device| {
             let number = fs::read_to_string(device.path().join("dev")).ok()?;
-            let udev = fs::read_to_string(format!("/run/udev/data/c{}", number.trim())).ok()?;
+            let udev =
+                fs::read_to_string(root.join(format!("run/udev/data/c{}", number.trim()))).ok()?;
             udev.lines()
                 .any(|line| line == "E:ID_INPUT_TOUCHPAD=1")
                 .then_some(())?;

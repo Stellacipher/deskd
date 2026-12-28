@@ -5,6 +5,7 @@ pub mod host;
 pub mod keys;
 pub mod look;
 pub mod menu;
+pub mod reload;
 pub mod rows;
 mod style;
 mod window;

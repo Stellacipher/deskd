@@ -14,6 +14,8 @@ pub struct Paths {
     pub state: PathBuf,
     /// Everyone's settings, `~/.config`.
     pub user_config: PathBuf,
+    /// Where /sys and /run are.
+    pub root: PathBuf,
 }
 
 impl Paths {
@@ -31,6 +33,7 @@ impl Paths {
             config: user_config.join("deskd"),
             state: folder("XDG_STATE_HOME", ".local/state").join("deskd"),
             user_config,
+            root: "/".into(),
         })
     }
 }

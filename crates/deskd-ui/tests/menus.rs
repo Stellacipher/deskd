@@ -127,6 +127,7 @@ impl Test {
             config: folder.path().join("deskd"),
             state: folder.path().join("state"),
             user_config: folder.path().to_owned(),
+            root: folder.path().to_owned(),
         };
         palette(&folder, "#102030");
         let homes = Rc::new(RefCell::new(0));

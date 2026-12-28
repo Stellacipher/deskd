@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::time::Instant;
@@ -32,6 +32,8 @@ pub struct Host {
     current: RefCell<Option<Rc<Entry>>>,
     held: RefCell<Held>,
     events: RefCell<Option<glib::JoinHandle<()>>>,
+    /// The mistakes in settings files that were reported and are still there.
+    mistakes: RefCell<Vec<ConfigError>>,
 }
 
 /// A menu with its window.
@@ -87,7 +89,8 @@ impl Host {
             // Manual uses the desktop's own hinting settings instead.
             settings.set_gtk_font_rendering(gtk4::FontRendering::Manual);
         }
-        let look = Look::default();
+        // A mistake is reported by the first reload_all.
+        let look: Look = config::load(&look_file(&context)).unwrap_or_default();
         let style = Style::new(context.paths.user_config.join("waybar/colors.css"));
         style.refresh(&look);
         Rc::new(Self {
@@ -98,13 +101,13 @@ impl Host {
             current: RefCell::default(),
             held: RefCell::default(),
             events: RefCell::default(),
+            mistakes: RefCell::default(),
         })
     }
 
     /// Build a menu, hidden.
     pub fn add<M: Menu>(self: &Rc<Self>) {
         let file = self.context.paths.config.join(format!("{}.toml", M::NAME));
-        // A mistake is reported by the first reload, which every start ends with.
         let config: Option<M::Config> = config::load(&file).ok();
         let menu = M::new(&self.context, config.clone().unwrap_or_default());
         let config = RefCell::new(config);
@@ -195,9 +198,32 @@ impl Host {
         self.look.replace(look);
     }
 
-    /// Read a menu's TOML again and pass on what changed.
-    pub fn reload(&self, name: &str) -> Result<(), ConfigError> {
-        self.find(name).map_or(Ok(()), |menu| menu.menu.reload())
+    /// The folder with deskd's settings.
+    pub(crate) fn settings_folder(&self) -> &Path {
+        &self.context.paths.config
+    }
+
+    /// Read every settings file again and use what changed. Mistakes keep the last
+    /// good settings and are reported once.
+    pub fn reload_all(&self) {
+        let mut mistakes = Vec::new();
+        match config::load(&look_file(&self.context)) {
+            Ok(look) => {
+                if *self.look.borrow() != look {
+                    self.set_look(look);
+                }
+            }
+            Err(error) => mistakes.push(error),
+        }
+        let menus = self.menus.borrow().clone();
+        mistakes.extend(menus.iter().filter_map(|menu| menu.menu.reload().err()));
+        for mistake in &mistakes {
+            if !self.mistakes.borrow().contains(mistake) {
+                self.context
+                    .notify("Settings not used", &mistake.to_string());
+            }
+        }
+        self.mistakes.replace(mistakes);
     }
 
     /// Open a menu, or close it if it is open. Returns whether there is such a menu.
@@ -391,6 +417,10 @@ impl Host {
     pub fn key_released(&self, key: Key) {
         self.held.borrow_mut().release(key.to_lower().into_glib());
     }
+}
+
+fn look_file(context: &Context) -> PathBuf {
+    context.paths.config.join("look.toml")
 }
 
 /// Waits until another program's menu opens. False: Hyprland went away before that.
