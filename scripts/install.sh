@@ -21,6 +21,7 @@ note() { printf '    %s\n' "$*"; }
 fail() { note "$*" >&2; exit 1; }
 
 UNIT=deskd.service
+BATTERY=deskd-battery # apart from the daemon, so that it works without it
 CARGO_BIN=$HOME/.cargo/bin # where the unit and the desktop's settings expect it
 DESKD=$CARGO_BIN/deskd
 PATH=$CARGO_BIN:$PATH      # rustup may be newer than this login
@@ -52,14 +53,18 @@ fi
 log "Building and installing"
 cargo install --path crates/deskd --locked --root "$HOME/.cargo"
 
-log "Service"
-install -D -m 0644 "systemd/$UNIT" "$HOME/.local/share/systemd/user/$UNIT"
+log "Services"
+for unit in "$UNIT" "$BATTERY.service" "$BATTERY.timer"; do
+    install -D -m 0644 "systemd/$unit" "$HOME/.local/share/systemd/user/$unit"
+done
 systemctl --user daemon-reload
 if grep -qsF "$UNIT" "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua"; then
     note "hyprland.lua starts it at login"
 else
     systemctl --user enable "$UNIT"
 fi
+systemctl --user enable "$BATTERY.timer"
+systemctl --user restart "$BATTERY.timer" # does nothing without a battery
 
 log "Settings"
 "$DESKD" import | sed 's/^/    /' || note "Old settings weren't taken over"

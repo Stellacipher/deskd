@@ -11,7 +11,7 @@ scripts/install.sh           # with --system it first installs the packages it n
 deskd toggle control
 ```
 
-This builds deskd into `~/.cargo/bin`, installs its systemd unit, takes over old settings and
+This builds deskd into `~/.cargo/bin`, installs its systemd units, takes over old settings and
 starts it. Run it again to update. Rust has to be there already, from rustup. The dotfiles'
 `bootstrap.sh` runs it too, and enables the units for the battery log and updates.
 
@@ -45,7 +45,7 @@ same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf`
 | `deskd media raise`, `deskd notifications` | clicks in the bar |
 | `deskd lock weather\|now-playing` | hyprlock |
 | `deskd run battery-log` | a systemd timer, every minute |
-| `deskd run battery-warn [--dry-run]` | trying the check for a low battery, which the daemon does every minute |
+| `deskd run battery-warn [--dry-run]` | `deskd-battery.timer`, every minute |
 | `deskd run update-notify` | a systemd unit, after automatic updates |
 | `deskd battery-report [DAYS]` | which programs used the battery |
 | `deskd config check`, `deskd import` | settings |
@@ -54,7 +54,8 @@ They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `swaync-client`, `wp
 `brightnessctl`, `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need
 `alacritty`, `dnf5`, `flatpak`, `ncdu`, `clamscan` or a power profile service.
 
-The daemon warns when the battery is down to 20, 15, 10 and 5%, and suspends at 2%.
+`deskd-battery.timer` warns when the battery is down to 20, 15, 10 and 5%, and suspends at 2%.
+It doesn't need the daemon, so that no problem with the menus can stop the suspend.
 Notifications go to whichever program shows them on the desktop. Only the bell in the bar and
 the notification panel need swaync.
 

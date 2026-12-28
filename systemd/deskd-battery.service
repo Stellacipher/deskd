@@ -1,0 +1,8 @@
+[Unit]
+Description=Warn about a low battery, and suspend before it is empty
+
+[Service]
+Type=oneshot
+ExecStart=%h/.cargo/bin/deskd run battery-warn
+# A run that hangs would stop the timer. This is more than the 10 s to plug in.
+TimeoutStartSec=60
