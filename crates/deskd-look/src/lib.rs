@@ -3,6 +3,7 @@
 pub mod files;
 mod follow;
 pub mod font;
+mod hooks;
 mod menus;
 pub mod old;
 pub mod theme;
