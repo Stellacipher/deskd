@@ -75,8 +75,8 @@ brings its own system timer, `deskd-updates.timer`, which runs the helper once a
 that isn't held, then Flatpak. It writes one result in a format of ours. Off until the menu
 switches it on.
 
-- `install-updates.sh` switches it on in place of `dnf5-automatic.timer` if that was on,
-  and removes the drop-in that deskd added to it.
+- `install-updates.sh` switches it on in place of `dnf5-automatic.timer` if that was on and
+  set to install everything, and removes the drop-in that deskd added to it.
 - Not offered on Arch, which wants someone to watch its updates.
 - Debian's own `unattended-upgrades` is left alone. If it is on, the menu says so.
 
@@ -90,7 +90,7 @@ names both `tuned-ppd` and `power-profiles-daemon`.
 - apt (Debian 12, Ubuntu 24.04): any user can list pending and held packages. Its history
   is readable too.
 - pacman: `checkupdates` leaves held packages out, but `pacman -Qu` with its database lists
-  them. The `Include` works. `checkupdates` comes from `pacman-contrib`.
+  them. The `Include` works. `checkupdates` comes from `pacman-contrib` and needs `fakeroot`.
 - zypper (Leap 15.6): any user can read the locks. `list-updates` leaves out locked packages,
   but with `-a` it lists them and marks them with an `l`.
 

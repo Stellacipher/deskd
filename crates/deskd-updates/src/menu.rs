@@ -276,7 +276,9 @@ impl Menu for UpdatesMenu {
                     menu.auto.set_on(on);
                     menu.auto.set_enabled(true);
                     menu.others.set(others);
-                    if others.is_some() && menu.shown.get() == Shown::Available {
+                    // Not while an update runs, which the text then says.
+                    let is_checking = !menu.asked.borrow().is_empty();
+                    if is_checking && menu.shown.get() == Shown::Available {
                         menu.say_progress();
                     }
                 }
@@ -530,9 +532,11 @@ impl UpdatesMenu {
         self.say(&if !waiting.is_empty() {
             format!("Checking {waiting}…")
         } else if !failed.is_empty() {
-            match self.updates.missing(exists) {
+            let missing = self.updates.missing(exists);
+            let has_failed = |source| matches!(found.get(&source), Some(None));
+            match missing.filter(|_| has_failed(Source::System)) {
                 Some(package) => format!("Install {package} to check for updates"),
-                None => format!("Couldn't check {failed}"),
+                None => with_hint(&format!("Couldn't check {failed}")),
             }
         } else if self.updates.sources.is_empty() {
             "No supported package manager".into()

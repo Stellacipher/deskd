@@ -6,8 +6,9 @@ mod pacman;
 mod zypper;
 
 use std::fs;
-use std::path::Path;
-use std::time::SystemTime;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -74,6 +75,22 @@ pub struct Entry {
     /// Whether it updated something, not only installed or removed.
     is_update: bool,
     lines: Vec<String>,
+}
+
+/// From when on the lists of packages count as old.
+const OLD: Duration = Duration::from_secs(2 * DAY);
+const DAY: u64 = 24 * 60 * 60;
+
+/// When a file last changed in any way. Refreshed lists have the server's times, but this
+/// also changes if a refresh finds nothing new, and doesn't if it fails.
+fn touched(file: &Path) -> Option<SystemTime> {
+    let seconds = fs::metadata(file).ok()?.ctime();
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.try_into().ok()?))
+}
+
+fn files(folder: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    files.map(|file| file.path())
 }
 
 /// A time as logs have it, such as "2026-12-28  22:31:40", in seconds.
@@ -153,8 +170,13 @@ impl<P: Programs> Updates<P> {
 
     /// A program that is missing to check for updates, by its package.
     pub(crate) fn missing(&self, exists: impl Fn(&str) -> bool) -> Option<&'static str> {
-        let is_missing = self.manager == Some(Manager::Pacman) && !exists(pacman::CHECK);
-        is_missing.then_some("pacman-contrib")
+        if self.manager != Some(Manager::Pacman) {
+            return None;
+        }
+        // The first needs the second, but comes without it.
+        let programs = [(pacman::CHECK, "pacman-contrib"), ("fakeroot", "fakeroot")];
+        let mut missing = programs.into_iter().filter(|(program, _)| !exists(program));
+        missing.next().map(|(_, package)| package)
     }
 
     /// Whether deskd can update by itself here. Arch wants someone to watch its updates.
@@ -183,12 +205,24 @@ impl<P: Programs> Updates<P> {
         }
     }
 
-    /// Something to know about the list of updates.
+    /// A word on lists of packages that nobody refreshed for days, for package managers
+    /// where only root can do that.
     pub(crate) fn hint(&self, now: SystemTime) -> Option<String> {
-        match self.manager? {
-            Manager::Apt => apt::hint(self, now),
-            _ => None,
+        let (has_lists, refreshed, command) = match self.manager? {
+            Manager::Apt => (apt::has_lists(self), apt::refreshed(self), "apt-get update"),
+            Manager::Zypper => (
+                zypper::has_lists(self),
+                zypper::refreshed(self),
+                "zypper refresh",
+            ),
+            Manager::Dnf | Manager::Pacman => return None,
+        };
+        if !has_lists {
+            return Some(format!("Package lists are missing: sudo {command}"));
         }
+        let age = now.duration_since(refreshed?).ok()?;
+        let days = age.as_secs() / DAY;
+        (age > OLD).then(|| format!("Package lists are {days} days old: sudo {command}"))
     }
 }
 
@@ -255,7 +289,10 @@ mod tests {
         assert_eq!(updates.missing(|_| false), None);
         updates.manager = Some(Manager::Pacman);
         assert_eq!(updates.missing(|_| false), Some("pacman-contrib"));
-        assert_eq!(updates.missing(|program| program == "checkupdates"), None);
+        // It needs this, but only as an optional package.
+        let has = |programs: &'static [&str]| move |program: &str| programs.contains(&program);
+        assert_eq!(updates.missing(has(&["checkupdates"])), Some("fakeroot"));
+        assert_eq!(updates.missing(has(&["checkupdates", "fakeroot"])), None);
     }
 
     #[test]

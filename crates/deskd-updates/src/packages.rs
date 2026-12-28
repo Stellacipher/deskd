@@ -13,7 +13,7 @@ use crate::programs::{Programs, Updates};
 pub const TIMER: &str = "deskd-updates.timer";
 const AUTOMATIC: &str = "deskd-updates.service";
 /// What system/deskd-updates installs with.
-pub const MANUAL: &str = "deskd-update.service";
+const MANUAL: &str = "deskd-update.service";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Source {

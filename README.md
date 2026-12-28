@@ -28,7 +28,7 @@ Debian 13 has no package for Hyprland.
 
 | | To build | To run |
 |---|---|---|
-| Fedora | `gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel` | `polkit libnotify playerctl brightnessctl wireplumber pulseaudio-utils curl` |
+| Fedora | `gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel` | `polkit libnotify playerctl brightnessctl wireplumber pulseaudio-utils curl util-linux` |
 | Debian, Ubuntu | `gcc pkg-config libgtk-4-dev libgtk4-layer-shell-dev` | `pkexec libnotify-bin playerctl brightnessctl wireplumber pulseaudio-utils curl` |
 | Arch | `gcc pkgconf gtk4 gtk4-layer-shell` | `polkit libnotify playerctl brightnessctl wireplumber libpulse curl` |
 | openSUSE Tumbleweed | `gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel` | `pkexec libnotify-tools playerctl brightnessctl wireplumber pulseaudio-utils curl` |
@@ -71,7 +71,7 @@ profile service.
 These are optional: Alacritty and rofi, or others
 under `[apps]` in `config.toml`; swaync for the bell and the notification panel; `clamscan` for
 virus scans; `ncdu` to see what fills a disk; and for
-updates `dnf5`, `apt`, `pacman` with `pacman-contrib`, or `zypper`, and `flatpak`.
+updates `dnf5`, `apt`, `pacman` with `pacman-contrib` and `fakeroot`, or `zypper`, and `flatpak`.
 
 `deskd-battery.timer` warns when the battery is down to 20, 15, 10 and 5%, and suspends at 2%.
 It doesn't need the daemon, so that no problem with the menus can stop the suspend.

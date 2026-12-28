@@ -2,8 +2,9 @@
 //! so there it updates all but the locked.
 
 use std::fs;
+use std::time::SystemTime;
 
-use super::{Entry, seconds};
+use super::{Entry, files, seconds, touched};
 use crate::packages::{Held, Pending, Waiting};
 use crate::programs::{Programs, Updates};
 
@@ -24,6 +25,10 @@ pub fn held<P: Programs>(updates: &Updates<P>) -> Held {
 }
 
 pub fn pending<P: Programs>(updates: &Updates<P>) -> Option<Pending> {
+    // Without lists it would find no updates.
+    if !has_lists(updates) {
+        return None;
+    }
     // Without -a it leaves out locked packages.
     let words = ["zypper", "-q", "--non-interactive", "list-updates", "-a"];
     let text = updates.text(&words)?;
@@ -42,8 +47,29 @@ pub fn pending<P: Programs>(updates: &Updates<P>) -> Option<Pending> {
     Some(upgrades.collect())
 }
 
+const LISTS: &str = "var/cache/zypp/raw";
+
+pub fn has_lists<P: Programs>(updates: &Updates<P>) -> bool {
+    files(&updates.root.join(LISTS)).next().is_some()
+}
+
+/// The newest, as those of repositories that are switched off stay.
+pub fn refreshed<P: Programs>(updates: &Updates<P>) -> Option<SystemTime> {
+    let repositories = files(&updates.root.join(LISTS));
+    let lists = repositories.map(|folder| folder.join("repodata/repomd.xml"));
+    lists.filter_map(|file| touched(&file)).max()
+}
+
+/// Only root can read zypper's own, so system/deskd-updates keeps what its updates add.
 pub fn history<P: Programs>(updates: &Updates<P>) -> Vec<Entry> {
-    let text = fs::read(updates.root.join("var/log/zypp/history")).unwrap_or_default();
+    let places = [
+        "var/log/zypp/history",
+        "var/lib/deskd-updates/zypper-history",
+    ];
+    let mut texts = places
+        .iter()
+        .map(|place| fs::read(updates.root.join(place)));
+    let text = texts.find_map(Result::ok).unwrap_or_default();
     let mut entries: Vec<Entry> = Vec::new();
     for line in String::from_utf8_lossy(&text).lines() {
         let fields: Vec<&str> = line.split('|').collect();
@@ -83,6 +109,7 @@ fn is_update(command: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::time::{Duration, SystemTime};
 
     use super::*;
     use crate::manager::Manager;
@@ -100,6 +127,7 @@ mod tests {
         updates.manager = Some(Manager::Zypper);
         updates.programs.say("list-updates -a", pending);
         updates.programs.say("locks", locks);
+        fs::create_dir_all(updates.root.join("var/cache/zypp/raw/repo-oss")).unwrap();
         (folder, updates)
     }
 
@@ -164,5 +192,35 @@ mod tests {
             "curl.x86_64  8.14.1-150600.4.40.1",
         ];
         assert_eq!(updates.changes(&update), new);
+    }
+
+    #[test]
+    fn reads_what_the_helper_kept_of_the_history() {
+        // Only root can read zypper's own.
+        let (_folder, updates) = zypper("", "");
+        let folder = updates.root.join("var/lib/deskd-updates");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("zypper-history"), saved!("history")).unwrap();
+        let (update, _) = updates.last_update(0).unwrap();
+        assert_eq!(updates.changes(&update).len(), 2);
+    }
+
+    #[test]
+    fn says_when_the_lists_are_old_or_missing() {
+        let (_folder, updates) = zypper("No updates found.\n", "");
+        let raw = updates.root.join("var/cache/zypp/raw");
+        fs::remove_dir_all(&raw).unwrap();
+        let day = Duration::from_secs(24 * 60 * 60);
+        // zypper would say that there are no updates.
+        assert_eq!(updates.available(Source::System), None);
+        let hint = updates.hint(SystemTime::now()).unwrap();
+        assert_eq!(hint, "Package lists are missing: sudo zypper refresh");
+
+        fs::create_dir_all(raw.join("repo-oss/repodata")).unwrap();
+        fs::write(raw.join("repo-oss/repodata/repomd.xml"), "").unwrap();
+        assert_eq!(updates.available(Source::System), Some(vec![]));
+        assert_eq!(updates.hint(SystemTime::now() + day), None);
+        let hint = updates.hint(SystemTime::now() + 9 * day + day / 2).unwrap();
+        assert_eq!(hint, "Package lists are 9 days old: sudo zypper refresh");
     }
 }

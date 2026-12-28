@@ -34,10 +34,15 @@ pub fn pending<P: Programs>(updates: &Updates<P>) -> Option<Pending> {
     let lists = lists.to_string_lossy();
     // 2 means that there are no updates.
     let place = format!("CHECKUPDATES_DB={lists}");
-    updates.programs.output(&["env", &place, CHECK], &[0, 2])?;
+    let found = updates.programs.output(&["env", &place, CHECK], &[0, 2])?;
     // It leaves out held packages, but its lists have them. Without updates this fails.
     let words = ["pacman", "-Qu", "--dbpath", &lists];
-    let text = updates.programs.output(&words, &[0, 1])?;
+    let ok: &[i32] = if found.trim().is_empty() {
+        &[0, 1]
+    } else {
+        &[0]
+    };
+    let text = updates.programs.output(&words, ok)?;
     // As in: base 3-3 -> 3-4 [ignored]
     let upgrades = text.lines().filter_map(|line| {
         let [name, _, "->", version, rest @ ..] = &line.split(' ').collect::<Vec<_>>()[..] else {
@@ -153,7 +158,13 @@ mod tests {
         assert_eq!(updates.available(Source::System), None);
         updates.programs.say("checkupdates", "");
         updates.programs.say("-Qu --dbpath", "");
+        updates.programs.statuses.replace(vec![("-Qu", 1)]);
         assert_eq!(updates.available(Source::System), Some(vec![]));
+        // There are updates, so it can't be that none are listed.
+        updates.programs.outputs.take();
+        updates.programs.say("checkupdates", "a 1-1 -> 1-2\n");
+        updates.programs.say("-Qu --dbpath", "");
+        assert_eq!(updates.available(Source::System), None);
     }
 
     #[test]

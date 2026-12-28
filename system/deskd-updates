@@ -9,11 +9,16 @@
 # Holds and releases come first. If one fails, nothing is installed and the
 # exit status is 90; otherwise it is the status of the update.
 #
-# "automatic" alone updates everything that isn't held, for deskd-updates.service.
+# Other arguments:
+#   automatic     update everything that isn't held, for deskd-updates.service
+#   now NAME...   install these, for the service that "install" starts
+#   manager       print the package manager that it uses
 
 set -u
 export PATH=/usr/sbin:/usr/bin LC_ALL=C
 
+self=$(readlink -f "$0")
+results=/var/lib/deskd-updates
 die() { echo "deskd-updates: $1" >&2; exit 90; }
 
 # The package manager that this system uses, as in crates/deskd-updates/src/manager.rs.
@@ -43,14 +48,13 @@ find_manager() {
     done
 }
 
-# A system service, so that logging out does not interrupt it.
-run_service() {
-    exec systemd-run --quiet --wait --collect --unit=deskd-update.service "$@"
-}
+# For each package manager: hold_ and release_ take names. install_ updates packages for the
+# menu: only those named if it can leave out others that need a held one, and otherwise all
+# but the held, which are all that the menu didn't tick. all_ is for automatic updates.
 
 hold_dnf5() { dnf5 versionlock add "$@"; }
 release_dnf5() { dnf5 versionlock delete "$@"; }
-install_dnf5() { run_service /usr/bin/dnf5 upgrade -y "$@"; }
+install_dnf5() { dnf5 upgrade -y "$@"; }
 all_dnf5() { dnf5 upgrade -y; }
 
 hold_apt-get() { apt-mark hold "$@"; }
@@ -59,15 +63,18 @@ release_apt-get() { apt-mark unhold "$@"; }
 # terminal, it never removes packages. Debian's own daily jobs can have the lock for a while.
 apt_options=(-y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
     -o DPkg::Lock::Timeout=600)
-install_apt-get() {
-    # shellcheck disable=SC2016
-    run_service /usr/bin/env DEBIAN_FRONTEND=noninteractive \
-        /bin/sh -c 'apt-get update; exec apt-get "$@"' deskd-updates \
-        install --only-upgrade "${apt_options[@]}" "$@"
-}
-all_apt-get() {
-    apt-get update
+# With names, a held package that one of them needs would stop them all, and they would count
+# as installed by hand.
+upgrade_apt-get() {
     DEBIAN_FRONTEND=noninteractive apt-get upgrade --with-new-pkgs "${apt_options[@]}"
+}
+# Without this option, it succeeds even if no server answers.
+refresh_apt-get() { apt-get update -o APT::Update::Error-Mode=any; }
+install_apt-get() { refresh_apt-get; upgrade_apt-get; }
+all_apt-get() {
+    local code=0
+    refresh_apt-get || code=$?
+    upgrade_apt-get && return "$code"
 }
 
 # Holds for pacman are in a file of their own, one a line, which pacman.conf includes.
@@ -97,43 +104,83 @@ release_pacman() {
     write_pacman_holds "${held[@]}"
 }
 # Only some packages aren't supported, so this updates all but the held.
-install_pacman() { run_service /usr/bin/pacman -Syu --noconfirm; }
+install_pacman() { pacman -Syu --noconfirm; }
 
 hold_zypper() { zypper --non-interactive addlock --type package "$@"; }
 release_zypper() { zypper --non-interactive removelock --type package "$@"; }
-# From 100 to 103 it worked, but says something, such as that a restart is needed.
-# shellcheck disable=SC2016
-zypper_script='zypper --non-interactive "$@"; code=$?
-    [ $code -lt 100 ] || [ $code -gt 103 ] || code=0; exit $code'
-is_tumbleweed() { grep -qs opensuse-tumbleweed /etc/os-release; }
-install_zypper() {
-    local what=(update --auto-agree-with-licenses "$@")
-    ! is_tumbleweed || what=(dist-upgrade --auto-agree-with-licenses) # all but the held
-    run_service /bin/sh -c "$zypper_script" deskd-updates "${what[@]}"
-}
+# As for apt, a held package would stop all that are named.
 all_zypper() {
-    local what=update
-    ! is_tumbleweed || what=dist-upgrade
-    sh -c "$zypper_script" deskd-updates "$what" --auto-agree-with-licenses
+    local what=update code
+    ! grep -qs opensuse-tumbleweed /etc/os-release || what=dist-upgrade
+    zypper --non-interactive "$what" --auto-agree-with-licenses
+    code=$?
+    # It worked, but says something, such as that a restart is needed.
+    (( code < 100 || code > 103 )) || code=0
+    return "$code"
+}
+install_zypper() {
+    local code=0
+    all_zypper || code=$?
+    (( code != 106 )) || code=0 # a repository couldn't be refreshed, as the log says
+    return "$code"
+}
+
+# Only root can read zypper's history, so keep what an update adds to it for the menu.
+zypp_log=/var/log/zypp/history
+count_history() { [[ ! -r $zypp_log ]] || wc -l <"$zypp_log"; }
+keep_history() {
+    local before=$1 file=$results/zypper-history
+    [[ -r $zypp_log ]] || return 0
+    (( $(count_history) >= before )) || before=0 # it was rotated
+    {
+        [[ ! -r $file ]] || tail -n 5000 "$file"
+        tail -n "+$((before + 1))" "$zypp_log" | grep -E '^[^|]*[|](command|install|remove )[|]'
+    } >"$file.new"
+    chmod 644 "$file.new" && mv "$file.new" "$file"
 }
 
 # Run a program and leave when it started, what it printed and its exit status in a file
 # that everyone can read. It appears in one step, as something waits for it.
 keep_result() {
-    local file=/var/lib/deskd-updates/$1.log code
+    local file=$results/$1.log code before
     shift
+    mkdir -p "$results" || return
+    before=$(count_history)
     echo "started: $(date +%s)" >"$file.new"
     "$@" >>"$file.new" 2>&1
     code=$?
+    keep_history "${before:-0}"
     printf '\nexit status: %s\n' "$code" >>"$file.new"
     chmod 644 "$file.new" && mv "$file.new" "$file" && return "$code"
+}
+
+# In a system service, so that logging out does not interrupt it. Its log is for the menu.
+install_in_service() {
+    local code=0
+    rm -f "$results/manual.log"
+    systemd-run --quiet --wait --collect --unit=deskd-update.service "$self" now "$@" || code=$?
+    cat "$results/manual.log"
+    exit "$code"
+}
+
+# After a suspend the timer can be faster than the network.
+wait_for_network() {
+    local try
+    for ((try = 0; try < 60; try++)); do
+        # A default route, for IPv4 or IPv6.
+        ! grep -qsE '^[^[:space:]]+[[:space:]]+00000000[[:space:]]' /proc/net/route || break
+        ! grep -sE '^0{32} 00 ' /proc/net/ipv6_route | grep -qv ' lo$' || break
+        sleep 1
+    done
+    ! command -v nm-online >/dev/null || nm-online -q -t 30
+    return 0
 }
 
 update_automatically() {
     local manager code=0
     manager=$(find_manager)
     [[ $manager != pacman ]] || die "updates of this system need someone to watch them"
-    mkdir -p /var/lib/deskd-updates || exit
+    wait_for_network
     [[ -z $manager ]] || keep_result system "all_$manager" || code=$?
     if command -v flatpak >/dev/null; then
         keep_result flatpak flatpak update --system -y --noninteractive || code=$?
@@ -143,12 +190,25 @@ update_automatically() {
 
 hold_system=() release_system=() hold_flatpak=() release_flatpak=() install_system=()
 
-[[ $# != 1 || $1 != automatic ]] || update_automatically
+is_name() { [[ $1 =~ ^[A-Za-z0-9_@][A-Za-z0-9@._+-]*(:[a-z0-9-]*[a-z0-9])?$ && $1 != *- ]]; }
+
+case "$# ${1:-}" in
+    "1 automatic") update_automatically ;;
+    "1 manager") find_manager; exit ;;
+    *" now")
+        shift
+        for name; do is_name "$name" || die "bad package name: $name"; done
+        manager=$(find_manager)
+        [[ $# != 0 && -n $manager ]] || die "nothing to do"
+        keep_result manual "install_$manager" "$@"
+        exit
+        ;;
+esac
 (( $# > 0 && $# % 3 == 0 )) || die "expected ACTION SOURCE KEY"
 while (( $# > 0 )); do
     case $2 in
         # "NAME:i386" is a package of another architecture, and "NAME-" would remove it.
-        system) [[ $3 =~ ^[A-Za-z0-9_@][A-Za-z0-9@._+-]*(:[a-z0-9-]*[a-z0-9])?$ && $3 != *- ]] || die "bad package name: $3" ;;
+        system) is_name "$3" || die "bad package name: $3" ;;
         flatpak) [[ $3 =~ ^(app|runtime)(/[A-Za-z0-9_][A-Za-z0-9._-]*){3}$ ]] || die "bad ref: $3" ;;
     esac
     case "$1 $2" in
@@ -181,4 +241,4 @@ for ref in "${hold_flatpak[@]}"; do
 done
 
 (( ${#install_system[@]} > 0 )) || exit 0
-"install_$manager" "${install_system[@]}"
+install_in_service "${install_system[@]}"

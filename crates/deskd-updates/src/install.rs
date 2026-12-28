@@ -8,7 +8,7 @@ use deskd_core::paths::Paths;
 use jiff::{Timestamp, ZonedDateTime};
 use rustix::fs::{Access, access};
 
-use crate::packages::{Action, MANUAL, Source, Step, TIMER};
+use crate::packages::{Action, Source, Step, TIMER};
 use crate::past::{Detail, flatpak_changes};
 use crate::programs::{Programs, Updates};
 use crate::report::Note;
@@ -109,19 +109,6 @@ impl<P: Programs> Updates<P> {
                 _ => failed.push(Source::System.name()),
             }
             if as_root.iter().any(is_install) {
-                let start = format!("@{since}");
-                let words = [
-                    "journalctl",
-                    "--no-pager",
-                    "-q",
-                    "-o",
-                    "cat",
-                    "-u",
-                    MANUAL,
-                    "--since",
-                    &start,
-                ];
-                self.programs.status(&words, Some(&log))?;
                 let update = self.last_update(since);
                 details.extend(update.map(|(update, _)| Detail::System(update)));
             }
@@ -212,8 +199,9 @@ mod tests {
         let ran = ran(&updates);
         assert_eq!(ran[0], "pkexec /bin/true hold system bb install system aa");
         assert_eq!(
-            ran.last().unwrap(),
-            "flatpak update -y --noninteractive app/o.N/x/s"
+            ran[1..],
+            ["flatpak update -y --noninteractive app/o.N/x/s"],
+            "the helper gives its log, as not everyone can read the journal"
         );
     }
 
@@ -285,6 +273,9 @@ mod tests {
             &["hold", "flatpak", "app/o.N"],
             &["remove", "system", "a"],
             &["automatic", "x"],
+            &["now"],
+            &["now", "-x"],
+            &["now", "a", "a;b"],
             &["install", "dnf", "a"],
         ] {
             let status = std::process::Command::new(helper)

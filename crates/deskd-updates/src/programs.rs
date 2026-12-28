@@ -138,8 +138,9 @@ pub mod tests {
     }
 
     impl Programs for Fake {
-        fn output(&self, words: &[&str], _: &[i32]) -> Option<String> {
-            Self::find(&self.outputs, words)
+        fn output(&self, words: &[&str], ok: &[i32]) -> Option<String> {
+            let code = Self::find(&self.statuses, words).unwrap_or(ok[0]);
+            Self::find(&self.outputs, words).filter(|_| ok.contains(&code))
         }
 
         fn status(&self, words: &[&str], log: Option<&Path>) -> Result<i32> {

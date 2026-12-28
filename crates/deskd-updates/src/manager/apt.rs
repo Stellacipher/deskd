@@ -2,15 +2,12 @@
 //! this reads them as they are.
 
 use std::fs;
-use std::time::{Duration, SystemTime};
+use std::path::PathBuf;
+use std::time::SystemTime;
 
-use super::{Entry, seconds};
+use super::{Entry, files, seconds, touched};
 use crate::packages::{Held, Pending, Waiting};
 use crate::programs::{Programs, Updates};
-
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// From when on the lists count as old, in days.
-const OLD: u64 = 2;
 
 pub fn held<P: Programs>(updates: &Updates<P>) -> Held {
     let text = updates.text(&["apt-mark", "showhold"]).unwrap_or_default();
@@ -20,6 +17,10 @@ pub fn held<P: Programs>(updates: &Updates<P>) -> Held {
 /// Reads lines such as "Inst bash [5.2-1] (5.2-2 Debian:12 [amd64])". New packages, which
 /// others need, have no old version.
 pub fn pending<P: Programs>(updates: &Updates<P>) -> Option<Pending> {
+    // Without lists it would find no updates.
+    if !has_lists(updates) {
+        return None;
+    }
     let words = [
         "apt-get",
         "-s",
@@ -85,13 +86,23 @@ fn parse(text: &str) -> Vec<Entry> {
     entries.collect()
 }
 
-/// A word on lists that nobody refreshed for days.
-pub fn hint<P: Programs>(updates: &Updates<P>, now: SystemTime) -> Option<String> {
-    // The files have the server's times, but each refresh uses this folder.
-    let folder = updates.root.join("var/lib/apt/lists/partial");
-    let refreshed = fs::metadata(folder).ok()?.modified().ok()?;
-    let days = now.duration_since(refreshed).ok()?.as_secs() / DAY.as_secs();
-    (days > OLD).then(|| format!("Package lists are {days} days old: sudo apt-get update"))
+fn lists<P: Programs>(updates: &Updates<P>) -> Vec<PathBuf> {
+    let lists = files(&updates.root.join("var/lib/apt/lists"));
+    // As in: deb.debian.org_debian_dists_trixie_InRelease
+    lists
+        .filter(|file| file.to_string_lossy().contains("_dists_"))
+        .collect()
+}
+
+pub fn has_lists<P: Programs>(updates: &Updates<P>) -> bool {
+    !lists(updates).is_empty()
+}
+
+/// The oldest, as apt deletes those that it doesn't use any more.
+pub fn refreshed<P: Programs>(updates: &Updates<P>) -> Option<SystemTime> {
+    let lists = lists(updates).into_iter();
+    let signed = lists.filter(|file| file.to_string_lossy().ends_with("Release"));
+    signed.filter_map(|file| touched(&file)).min()
 }
 
 #[cfg(test)]
@@ -110,6 +121,8 @@ mod tests {
         };
     }
 
+    const LIST: &str = "deb.debian.org_debian_dists_trixie_InRelease";
+
     fn apt(pending: &str, held: &str, history: &str) -> (tempfile::TempDir, Updates<Fake>) {
         let (folder, mut updates) = updates();
         updates.manager = Some(Manager::Apt);
@@ -118,6 +131,9 @@ mod tests {
         let log = updates.root.join("var/log/apt");
         fs::create_dir_all(&log).unwrap();
         fs::write(log.join("history.log"), history).unwrap();
+        let lists = updates.root.join("var/lib/apt/lists");
+        fs::create_dir_all(&lists).unwrap();
+        fs::write(lists.join(LIST), "").unwrap();
         (folder, updates)
     }
 
@@ -198,12 +214,25 @@ mod tests {
     #[test]
     fn says_when_the_lists_are_old() {
         let (_folder, updates) = apt("", "", "");
-        let lists = updates.root.join("var/lib/apt/lists/partial");
-        assert_eq!(updates.hint(SystemTime::now()), None);
-        fs::create_dir_all(lists).unwrap();
-        let day = Duration::from_secs(24 * 60 * 60);
-        assert_eq!(updates.hint(SystemTime::now() + day), None);
-        let hint = updates.hint(SystemTime::now() + 5 * day + day / 2).unwrap();
-        assert_eq!(hint, "Package lists are 5 days old: sudo apt-get update");
+        let lists = updates.root.join("var/lib/apt/lists");
+        fs::remove_file(lists.join(LIST)).unwrap();
+        assert_eq!(updates.available(Source::System), None);
+        let days = |days: f64| SystemTime::now() + Duration::from_secs_f64(days * 86400.0);
+        let hint = |now| updates.hint(now);
+        assert_eq!(
+            hint(days(0.0)).unwrap(),
+            "Package lists are missing: sudo apt-get update"
+        );
+        // The time of the content is the server's, and long ago.
+        let file = fs::File::create(lists.join(LIST)).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        fs::write(lists.join("lock"), "").unwrap();
+        assert_eq!(hint(days(0.0)), None);
+        assert_eq!(hint(days(1.9)), None);
+        assert_eq!(
+            hint(days(5.5)).unwrap(),
+            "Package lists are 5 days old: sudo apt-get update"
+        );
+        assert!(hint(days(2.1)).is_some());
     }
 }

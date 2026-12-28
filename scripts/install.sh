@@ -48,6 +48,9 @@ for app in "terminal alacritty" "launcher rofi"; do
 done
 if [[ ! -x /usr/local/libexec/deskd-updates ]]; then
     note "Updates can't be installed from the menu yet; run: scripts/install-updates.sh"
+    if systemctl is-enabled --quiet dnf5-automatic.timer 2>/dev/null; then
+        note "Until then dnf5-automatic goes on, but deskd doesn't tell what it did or if it fails"
+    fi
 fi
 
 log "Building and installing"

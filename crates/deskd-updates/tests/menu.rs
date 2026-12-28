@@ -22,7 +22,8 @@ fn updates() {
     desk.program("flatpak", FLATPAK);
     desk.program(
         "systemctl",
-        "[ ! -e \"$HOME/busy\" ] || echo activating; exit 0",
+        r#"case "$*" in *is-enabled*) while [ -e "$HOME/late" ]; do sleep 0.02; done;; esac
+        [ ! -e "$HOME/busy" ] || echo activating; exit 0"#,
     );
     desk.add::<UpdatesMenu>();
     let ready = || desk.wait("the updates", || desk.shows("Install 2 of 3"));
@@ -153,8 +154,13 @@ fn updates() {
 
     // Another update is running.
     desk.write("busy", "");
+    desk.write("late", "");
     desk.open("updates");
     desk.wait("the reason", || desk.shows("An update is running"));
+    // It stays when the state of automatic updates is known.
+    std::fs::remove_file(desk.path("late")).unwrap();
+    desk.idle(std::time::Duration::from_millis(200));
+    assert!(desk.shows("An update is running"), "{:?}", desk.texts());
     std::fs::remove_file(desk.path("busy")).unwrap();
     ready();
 
