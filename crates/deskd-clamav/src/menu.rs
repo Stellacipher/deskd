@@ -4,6 +4,7 @@ use std::cell::{Cell, OnceCell};
 use std::env;
 use std::rc::{Rc, Weak};
 
+use deskd_core::command::exists;
 use deskd_ui::edge::Along;
 use deskd_ui::gdk::Key;
 use deskd_ui::gtk4::prelude::*;
@@ -96,7 +97,7 @@ impl Menu for ClamavMenu {
 
     fn opened(&self) {
         self.ask(false);
-        self.say("");
+        self.say(hint(exists));
     }
 
     fn key(&self, _: Option<&Row>, key: Key) -> bool {
@@ -107,6 +108,15 @@ impl Menu for ClamavMenu {
             self.say("");
         }
         is_cancel
+    }
+}
+
+/// What to say when the menu opens.
+fn hint(exists: impl Fn(&str) -> bool) -> &'static str {
+    if exists("clamscan") {
+        ""
+    } else {
+        "Install ClamAV to scan"
     }
 }
 
@@ -168,5 +178,16 @@ impl ClamavMenu {
             }
             None => self.say("Nothing was scanned yet"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hint;
+
+    #[test]
+    fn a_missing_scanner_is_named() {
+        assert_eq!(hint(|program| program == "clamscan"), "");
+        assert_eq!(hint(|_| false), "Install ClamAV to scan");
     }
 }

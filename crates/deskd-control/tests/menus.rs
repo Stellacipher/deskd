@@ -8,7 +8,9 @@ const CONFIG: &str = ".config/deskd/config.toml";
 #[ignore = "needs a display: scripts/test-headless.sh"]
 fn control_panel_and_settings() {
     let desk = Desk::new();
-    desk.program("swaync-client", "");
+    for name in ["swaync-client", "clamscan", "rofi"] {
+        desk.program(name, "");
+    }
     desk.add::<ControlMenu>();
     desk.add::<SettingsMenu>();
 
@@ -28,13 +30,19 @@ fn control_panel_and_settings() {
     // Another launcher counts at once.
     desk.write(
         CONFIG,
-        "[apps]\nlauncher = [\"fuzzel\", \"--log-level=none\"]\n",
+        "[apps]\nlauncher = [\"my-launcher\", \"--log-level=none\"]\n",
     );
+    // It is offered once it is installed.
+    desk.open("control");
+    assert!(!desk.shows("Apps") && desk.shows("Disk"));
+    desk.type_text("launcher");
+    assert!(desk.shows("Nothing found"));
+    desk.program("my-launcher", "");
     desk.open("control");
     desk.enter();
     assert_eq!(
         desk.compositor.commands(),
-        [r#"/dispatch hl.dsp.exec_cmd("'fuzzel' '--log-level=none'")"#]
+        [r#"/dispatch hl.dsp.exec_cmd("'my-launcher' '--log-level=none'")"#]
     );
 
     std::fs::remove_file(desk.path(CONFIG)).unwrap();
