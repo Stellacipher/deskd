@@ -2,7 +2,8 @@
 # Try system/deskd-updates with real package managers, in containers. Needs podman and the
 # network.
 #
-# Usage: test-distros.sh [NAME…], of: fedora debian ubuntu
+# Usage: test-distros.sh [NAME…], of: fedora debian ubuntu arch leap
+# tumbleweed
 set -euo pipefail
 
 cd "$(dirname "$(readlink -f "$0")")/.."
@@ -11,6 +12,9 @@ declare -A images=(
     # Older images, as current ones may have nothing to update.
     [debian]=docker.io/library/debian:12.5
     [ubuntu]=docker.io/library/ubuntu:24.04
+    [arch]=docker.io/library/archlinux:latest
+    [leap]=registry.opensuse.org/opensuse/leap:15.6
+    [tumbleweed]=registry.opensuse.org/opensuse/tumbleweed:latest
 )
 (($#)) || set -- "${!images[@]}"
 
@@ -19,14 +23,14 @@ declare -A images=(
 read -r -d '' check <<'END' || true
 set -eu
 fail() { echo "FAILED: $*"; exit 1; }
-# There is no systemd here.
-cat >/usr/bin/systemd-run <<'RUN'
-#!/bin/sh
-while [ "${1#--}" != "$1" ]; do shift; done
-exec "$@"
-RUN
-chmod +x /usr/bin/systemd-run
-updates() { bash /deskd-updates "$@"; }
+updates() {
+    # There is no systemd here. An update can bring the real one back.
+    rm -f /usr/bin/systemd-run
+    printf '%s\n' '#!/bin/sh' 'while [ "${1#--}" != "$1" ]; do shift; done' 'exec "$@"' \
+        >/usr/bin/systemd-run
+    chmod +x /usr/bin/systemd-run
+    bash /repo/system/deskd-updates "$@"
+}
 
 prepare
 mapfile -t names < <(pending)
@@ -47,7 +51,9 @@ END
 
 read -r -d '' fedora <<'END' || true
 # The image is current, so go back to the release's own packages.
-prepare() { dnf5 -y --disablerepo=updates distro-sync >/dev/null 2>&1; }
+prepare() { for name in curl audit-libs tzdata sqlite-libs openssl-libs; do
+    dnf5 -y --disablerepo=updates downgrade "$name" >/dev/null 2>&1 || true
+done; }
 pending() { dnf5 -q check-upgrade --json | grep -o '"name": *"[^"]*"' | cut -d'"' -f4 | sort -u; }
 version() { rpm -q "$1"; }
 END
@@ -57,13 +63,42 @@ pending() { apt-get -s upgrade | awk '/^Inst/ {print $2}'; }
 version() { dpkg-query -W "$1"; }
 END
 ubuntu=$debian
+read -r -d '' arch <<'END' || true
+prepare() {
+    pacman -Sy --noconfirm sudo >/dev/null 2>&1
+    useradd -m user
+    echo "user ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/user
+    for _ in 1 2; do su user -c "bash /repo/scripts/install-updates.sh" >/dev/null; done
+    (($(grep -c deskd-holds /etc/pacman.conf) == 1)) || fail "the Include isn't there once"
+}
+pending() { pacman -Qu | awk '!/ignored/ {print $1}'; }
+version() { pacman -Q "$1"; }
+END
+read -r -d '' tumbleweed <<'END' || true
+# Tumbleweed only has a current image, so this makes two packages with an update each.
+prepare() {
+    zypper -q --non-interactive install rpm-build >/dev/null 2>&1
+    for version in 1 2; do for name in try-a try-b; do
+        printf '%s\n' "Name: $name" "Version: $version" "Release: 0" "Summary: x" "License: MIT" \
+            "BuildArch: noarch" "%description" "x" "%files" >/tmp/x.spec
+        rpmbuild -bb --quiet --define "_rpmdir /tmp/$version" /tmp/x.spec >/dev/null 2>&1
+    done; done
+    rpm -i /tmp/1/noarch/*.rpm
+    zypper -q --non-interactive modifyrepo --all --disable >/dev/null 2>&1
+    zypper -q --non-interactive addrepo --type plaindir --no-gpgcheck /tmp/2/noarch try >/dev/null 2>&1
+    zypper -q --non-interactive refresh >/dev/null 2>&1
+}
+pending() { zypper -q list-updates -a 2>/dev/null | awk -F' *[|] *' '/^v/ {print $3}'; }
+version() { rpm -q "$1"; }
+END
+leap=$tumbleweed
 
 failed=0
 for name in "$@"; do
     [[ -n ${images[$name]:-} ]] || { echo "unknown: $name" >&2; exit 2; }
-    helper=$(base64 -w0 system/deskd-updates)
-    script="base64 -d <<<$helper >/deskd-updates; ${!name}
+    script="${!name}
 $check"
-    podman run --rm "${images[$name]}" bash -c "$script" 2>&1 | sed "s/^/$name: /" || failed=1
+    podman run --rm --security-opt label=disable -v "$PWD:/repo:ro" "${images[$name]}" \
+        bash -c "$script" 2>&1 | sed "s/^/$name: /" || failed=1
 done
 exit $failed

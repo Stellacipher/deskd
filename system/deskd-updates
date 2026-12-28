@@ -24,6 +24,8 @@ find_manager() {
         case $name in
             fedora | rhel | centos) name=dnf5 ;;
             debian | ubuntu) name=apt-get ;;
+            arch) name=pacman ;;
+            suse | opensuse) name=zypper ;;
             *) continue ;;
         esac
         if command -v "$name" >/dev/null; then
@@ -31,7 +33,7 @@ find_manager() {
             return
         fi
     done
-    for name in dnf5 apt-get; do
+    for name in dnf5 apt-get pacman zypper; do
         if command -v "$name" >/dev/null; then
             echo "$name"
             return
@@ -61,13 +63,55 @@ install_apt-get() {
     ' deskd-updates "$@"
 }
 
+# Holds for pacman are in a file of their own, one a line, which pacman.conf includes.
+pacman_holds=/etc/pacman.d/deskd-holds.conf
+write_pacman_holds() {
+    {
+        echo "# Written by deskd's updates menu, which can release these."
+        echo "[options]"
+        (( $# == 0 )) || printf 'IgnorePkg = %s\n' "$@"
+    } >"$pacman_holds.new" && chmod 644 "$pacman_holds.new" && mv "$pacman_holds.new" "$pacman_holds"
+}
+pacman_held() { sed -n 's/^IgnorePkg = //p' "$pacman_holds" 2>/dev/null; }
+hold_pacman() {
+    local held name
+    mapfile -t held < <({ pacman_held; printf '%s\n' "$@"; } | sort -u)
+    write_pacman_holds "${held[@]}" || return
+    for name; do
+        pacman-conf IgnorePkg | grep -qxF -- "$name" || {
+            echo "pacman.conf doesn't include $pacman_holds; run scripts/install-updates.sh" >&2
+            return 1
+        }
+    done
+}
+release_pacman() {
+    local held
+    mapfile -t held < <(pacman_held | grep -vxF -f <(printf '%s\n' "$@"))
+    write_pacman_holds "${held[@]}"
+}
+# Only some packages aren't supported, so this updates all but the held.
+install_pacman() { run_service /usr/bin/pacman -Syu --noconfirm; }
+
+hold_zypper() { zypper --non-interactive addlock --type package "$@"; }
+release_zypper() { zypper --non-interactive removelock --type package "$@"; }
+install_zypper() {
+    local what=(update --auto-agree-with-licenses "$@")
+    if grep -qs opensuse-tumbleweed /etc/os-release; then
+        what=(dist-upgrade --auto-agree-with-licenses) # all but the held, as with pacman
+    fi
+    # From 100 on it worked, but says something, such as that a restart is needed.
+    # shellcheck disable=SC2016
+    run_service /bin/sh -c 'zypper --non-interactive "$@"; code=$?; [ $code -lt 100 ] || [ $code -gt 103 ] || code=0
+        exit $code' deskd-updates "${what[@]}"
+}
+
 hold_system=() release_system=() hold_flatpak=() release_flatpak=() install_system=()
 
 (( $# > 0 && $# % 3 == 0 )) || die "expected ACTION SOURCE KEY"
 while (( $# > 0 )); do
     case $2 in
         # "NAME:i386" is a package of another architecture, and "NAME-" would remove it.
-        system) [[ $3 =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*(:[a-z0-9-]*[a-z0-9])?$ && $3 != *- ]] || die "bad package name: $3" ;;
+        system) [[ $3 =~ ^[A-Za-z0-9_@][A-Za-z0-9@._+-]*(:[a-z0-9-]*[a-z0-9])?$ && $3 != *- ]] || die "bad package name: $3" ;;
         flatpak) [[ $3 =~ ^(app|runtime)(/[A-Za-z0-9_][A-Za-z0-9._-]*){3}$ ]] || die "bad ref: $3" ;;
     esac
     case "$1 $2" in

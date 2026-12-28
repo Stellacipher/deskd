@@ -2,8 +2,9 @@
 
 mod apt;
 mod dnf;
+mod pacman;
+mod zypper;
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
@@ -11,7 +12,7 @@ use std::time::SystemTime;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
-use crate::packages::Pending;
+use crate::packages::{Held, Pending};
 use crate::programs::{Programs, Updates};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,15 +91,18 @@ impl<P: Programs> Updates<P> {
         match self.manager? {
             Manager::Dnf => dnf::pending(self),
             Manager::Apt => apt::pending(self),
-            _ => None,
+            Manager::Pacman => pacman::pending(self),
+            Manager::Zypper => zypper::pending(self),
         }
     }
 
-    pub(crate) fn held_system(&self) -> BTreeSet<String> {
+    pub(crate) fn held_system(&self) -> Held {
         match self.manager {
             Some(Manager::Dnf) => dnf::held(self),
             Some(Manager::Apt) => apt::held(self),
-            _ => BTreeSet::new(),
+            Some(Manager::Pacman) => pacman::held(self),
+            Some(Manager::Zypper) => zypper::held(self),
+            None => Held::new(),
         }
     }
 
@@ -128,8 +132,29 @@ impl<P: Programs> Updates<P> {
     fn history(&self) -> Vec<Entry> {
         match self.manager {
             Some(Manager::Apt) => apt::history(self),
-            _ => Vec::new(),
+            Some(Manager::Pacman) => pacman::history(self),
+            Some(Manager::Zypper) => zypper::history(self),
+            Some(Manager::Dnf) | None => Vec::new(),
         }
+    }
+
+    /// Whether an update takes everything that isn't held. Rolling distributions don't
+    /// support updating only some packages.
+    pub(crate) fn updates_all(&self) -> bool {
+        match self.manager {
+            Some(Manager::Pacman) => true,
+            Some(Manager::Zypper) => {
+                let release = fs::read_to_string(self.root.join("etc/os-release"));
+                release.is_ok_and(|text| text.contains("opensuse-tumbleweed"))
+            }
+            _ => false,
+        }
+    }
+
+    /// A program that is missing to check for updates, by its package.
+    pub(crate) fn missing(&self, exists: impl Fn(&str) -> bool) -> Option<&'static str> {
+        let is_missing = self.manager == Some(Manager::Pacman) && !exists(pacman::CHECK);
+        is_missing.then_some("pacman-contrib")
     }
 
     /// Something to know about the list of updates.
@@ -180,6 +205,31 @@ mod tests {
         assert_eq!(found("ID=fedora\n", &[]), None);
         let nowhere = Path::new("/nonexistent");
         assert_eq!(Manager::find(nowhere, |_| true), Some(Manager::Dnf));
+    }
+
+    #[test]
+    fn rolling_distributions_update_everything() {
+        let (_folder, mut updates) = crate::programs::tests::updates();
+        fs::create_dir_all(updates.root.join("etc")).unwrap();
+        for (manager, id, all) in [
+            (Manager::Dnf, "fedora", false),
+            (Manager::Apt, "debian", false),
+            (Manager::Pacman, "arch", true),
+            (Manager::Zypper, "opensuse-leap", false),
+            (Manager::Zypper, "opensuse-tumbleweed", true),
+        ] {
+            fs::write(
+                updates.root.join("etc/os-release"),
+                format!("ID=\"{id}\"\n"),
+            )
+            .unwrap();
+            updates.manager = Some(manager);
+            assert_eq!(updates.updates_all(), all, "{id}");
+        }
+        assert_eq!(updates.missing(|_| false), None);
+        updates.manager = Some(Manager::Pacman);
+        assert_eq!(updates.missing(|_| false), Some("pacman-contrib"));
+        assert_eq!(updates.missing(|program| program == "checkupdates"), None);
     }
 
     #[test]

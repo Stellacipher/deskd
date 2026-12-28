@@ -1,6 +1,6 @@
 //! What can be updated, what is held, and what the ticks mean.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
 
@@ -47,6 +47,8 @@ pub struct Package {
     pub key: String,
     pub label: String,
     pub held: bool,
+    /// Held in a way that can't be released from here.
+    pub fixed: bool,
     pub ticked: bool,
 }
 
@@ -137,8 +139,25 @@ pub fn plan(packages: &[Package], releasing: bool) -> Vec<Step> {
     steps
 }
 
-/// Names or refs, with the text to show.
-pub type Pending = BTreeMap<String, String>;
+/// An update that isn't installed yet.
+pub struct Waiting {
+    /// The text to show.
+    pub label: String,
+    /// Whether the list itself says that it is held.
+    pub held: bool,
+}
+
+impl Waiting {
+    pub fn new(label: String) -> Self {
+        Self { label, held: false }
+    }
+}
+
+/// By name or ref.
+pub type Pending = BTreeMap<String, Waiting>;
+
+/// What is held, by name or ref, and whether it can be released from here.
+pub type Held = BTreeMap<String, bool>;
 
 /// Held while an update runs.
 pub(crate) struct Lock(File);
@@ -156,7 +175,7 @@ impl<P: Programs> Updates<P> {
         self.programs.output(words, &[0])
     }
 
-    fn held(&self, source: Source) -> BTreeSet<String> {
+    fn held(&self, source: Source) -> Held {
         if source == Source::System {
             return self.held_system();
         }
@@ -166,7 +185,7 @@ impl<P: Programs> Updates<P> {
             let is_ref = line.starts_with("app/") || line.starts_with("runtime/");
             is_ref && !line.contains(char::is_whitespace)
         });
-        lines.map(str::to_owned).collect()
+        lines.map(|line| (line.to_owned(), true)).collect()
     }
 
     fn pending_flatpak(&self) -> Option<Pending> {
@@ -187,7 +206,8 @@ impl<P: Programs> Updates<P> {
             let remote = lines.find_map(|line| line.strip_prefix("Alt-id: "));
             if !remote.is_some_and(|remote| remote.starts_with(commit)) {
                 let label = format!("{name}  {version}");
-                pending.insert(key.to_owned(), label.trim_end().to_owned());
+                let label = label.trim_end().to_owned();
+                pending.insert(key.to_owned(), Waiting::new(label));
             }
         }
         Some(pending)
@@ -200,18 +220,20 @@ impl<P: Programs> Updates<P> {
             Source::Flatpak => self.pending_flatpak(),
         }?;
         let held = if pending.is_empty() {
-            BTreeSet::new()
+            Held::new()
         } else {
             self.held(source)
         };
-        let packages = pending.into_iter().map(|(key, label)| {
-            let held = held.contains(&key);
+        let packages = pending.into_iter().map(|(key, waiting)| {
+            let known = held.get(&key);
+            let held = waiting.held || known.is_some();
             Package {
                 source,
-                key,
-                label,
+                label: waiting.label,
                 held,
+                fixed: held && known != Some(&true),
                 ticked: !held,
+                key,
             }
         });
         Some(packages.collect())
@@ -219,13 +241,16 @@ impl<P: Programs> Updates<P> {
 
     pub fn all_held(&self) -> Vec<Package> {
         let held = self.sources.iter().flat_map(|&source| {
-            self.held(source).into_iter().map(move |key| Package {
-                source,
-                label: key.clone(),
-                key,
-                held: true,
-                ticked: false,
-            })
+            self.held(source)
+                .into_iter()
+                .map(move |(key, can_release)| Package {
+                    source,
+                    label: key.clone(),
+                    key,
+                    held: true,
+                    fixed: !can_release,
+                    ticked: false,
+                })
         });
         held.collect()
     }
@@ -271,6 +296,7 @@ mod tests {
             key: key.into(),
             label: label.into(),
             held,
+            fixed: false,
             ticked: !held,
         }
     }

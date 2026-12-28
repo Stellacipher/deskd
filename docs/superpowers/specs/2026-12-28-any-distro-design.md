@@ -57,7 +57,7 @@ an earlier update changed. The first whose program exists is used, by `ID` and `
 | dnf5 | as now | versionlock, as now | as now |
 | apt | `apt-get -s --ignore-hold upgrade` | `apt-mark` | `apt-get install --only-upgrade NAMES` |
 | pacman | `checkupdates`, and its database for held ones | `IgnorePkg` in a file of our own | `pacman -Syu`, all but the held |
-| zypper | `zypper --xmlout list-updates` | `zypper addlock` | `zypper update NAMES`; Tumbleweed: `zypper dup` |
+| zypper | `zypper list-updates -a` | `zypper addlock` | `zypper update NAMES`; Tumbleweed: `zypper dup` |
 
 Arch and Tumbleweed don't support updating only some packages. There it always updates all
 but the held. That fits the menu, where what isn't ticked is held. The menu warns
@@ -91,8 +91,8 @@ names both `tuned-ppd` and `power-profiles-daemon`.
   is readable too.
 - pacman: `checkupdates` leaves held packages out, but `pacman -Qu` with its database lists
   them. The `Include` works. `checkupdates` comes from `pacman-contrib`.
-- zypper (Leap 15.6): any user can read the locks. There were no updates to list, so whether
-  locked ones show up is still open.
+- zypper (Leap 15.6): any user can read the locks. `list-updates` leaves out locked packages,
+  but with `-a` it lists them and marks them with an `l`.
 
 ## Tests
 

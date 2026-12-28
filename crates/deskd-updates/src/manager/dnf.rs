@@ -1,19 +1,17 @@
 //! dnf5. Holds are versionlock entries.
 
-use std::collections::BTreeSet;
-
 use serde_json::Value;
 
-use crate::packages::Pending;
+use crate::packages::{Held, Pending, Waiting};
 use crate::programs::{Programs, Updates};
 
-pub fn held<P: Programs>(updates: &Updates<P>) -> BTreeSet<String> {
+pub fn held<P: Programs>(updates: &Updates<P>) -> Held {
     let text = updates.text(&["dnf5", "-q", "versionlock", "list"]);
     let text = text.unwrap_or_default();
     let names = text
         .lines()
         .filter_map(|line| line.strip_prefix("Package name: "));
-    names.map(str::to_owned).collect()
+    names.map(|name| (name.to_owned(), true)).collect()
 }
 
 /// None: the check failed.
@@ -29,7 +27,8 @@ fn check_upgrade<P: Programs>(updates: &Updates<P>, options: &[&str]) -> Option<
     // Holds apply to every architecture of a package, so show each name once.
     let upgrades = upgrades.filter_map(|package| {
         let (name, version) = (package["name"].as_str()?, package["evr"].as_str()?);
-        Some((name.to_owned(), format!("{name}  {version}")))
+        let waiting = Waiting::new(format!("{name}  {version}"));
+        Some((name.to_owned(), waiting))
     });
     Some(upgrades.collect())
 }
@@ -41,7 +40,7 @@ pub fn pending<P: Programs>(updates: &Updates<P>) -> Option<Pending> {
         // dnf leaves held packages out. disable_excludes brings them back, but also
         // ignores the packages that a repo is limited to, so take only held names.
         let all = check_upgrade(updates, &["--setopt=disable_excludes=*"])?;
-        pending.extend(all.into_iter().filter(|(name, _)| held.contains(name)));
+        pending.extend(all.into_iter().filter(|(name, _)| held.contains_key(name)));
     }
     Some(pending)
 }

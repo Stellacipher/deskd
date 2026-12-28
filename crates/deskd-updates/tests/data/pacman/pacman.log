@@ -1,0 +1,25 @@
+[2026-12-20T00:04:04+0000] [ALPM] installed iproute2 (7.3.0-1)
+[2026-12-20T00:04:04+0000] [ALPM] installed base (3-3)
+[2026-12-20T00:04:04+0000] [ALPM] transaction completed
+[2026-12-28T22:36:55+0000] [PACMAN] Running 'pacman -Sy --noconfirm pacman-contrib fakeroot'
+[2026-12-28T22:36:55+0000] [PACMAN] synchronizing package lists
+[2026-12-28T22:36:57+0000] [ALPM] transaction started
+[2026-12-28T22:36:57+0000] [ALPM] installed pacman-contrib (1.13.1-1)
+[2026-12-28T22:36:57+0000] [ALPM] installed fakeroot (2:1.37.2-1)
+[2026-12-28T22:36:57+0000] [ALPM] transaction completed
+[2026-12-28T22:36:57+0000] [ALPM] running '11-glibc-ldconfig.hook'...
+[2026-12-28T22:36:57+0000] [ALPM] running '30-systemd-daemon-reload-system.hook'...
+[2026-12-28T22:36:57+0000] [ALPM-SCRIPTLET]   Skipped: Current root is not booted.
+[2026-12-28T22:36:57+0000] [ALPM] running '35-systemd-update.hook'...
+[2026-12-28T22:37:00+0000] [PACMAN] Running 'pacman -S --noconfirm --needed glib2 iproute2'
+[2026-12-28T22:37:00+0000] [ALPM] transaction started
+[2026-12-28T22:37:01+0000] [ALPM] upgraded glib2 (2.90.2-1 -> 2.90.3-1)
+[2026-12-28T22:37:01+0000] [ALPM] upgraded iproute2 (7.3.0-1 -> 7.4.0-1)
+[2026-12-28T22:37:01+0000] [ALPM] transaction completed
+[2026-12-28T22:37:01+0000] [ALPM] running '35-systemd-update.hook'...
+[2026-12-28T22:37:01+0000] [PACMAN] Running 'pacman -Rdd --noconfirm fakeroot'
+[2026-12-28T22:37:01+0000] [ALPM] transaction started
+[2026-12-28T22:37:01+0000] [ALPM] removed fakeroot (2:1.37.2-1)
+[2026-12-28T22:37:01+0000] [ALPM] transaction completed
+[2026-12-28T22:37:01+0000] [ALPM] running '11-glibc-ldconfig.hook'...
+[2026-12-28T22:37:01+0000] [ALPM] running '35-systemd-update.hook'...

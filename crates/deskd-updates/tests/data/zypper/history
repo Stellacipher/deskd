@@ -1,0 +1,6 @@
+2026-12-28 22:42:11|command|root@host|'zypper' '-q' '--non-interactive' 'install' '--oldpackage' '--force-resolution' 'curl=8.6.0-150600.2.2' 'libcurl4=8.6.0-150600.2.2'|
+2026-12-28 22:42:11|install|libcurl4|8.6.0-150600.2.2|x86_64|root@host|repo-oss|bca1a596e8342add49c4d4e3187a44b065694e520a13b01a27792de84d11a0339e8e6584c03b2a13d156506218a0e57a41fe20607ce8ae0757315dd8376de9b5|
+2026-12-28 22:42:11|install|curl|8.6.0-150600.2.2|x86_64|root@host|repo-oss|08f55780ecefee869331afaa31fda2bf35c9d26c8f7926ffa2f1253d470b5518fc508305a78f79699efd0743eaea2635282d5d7d1b35b92e9352ffb7a0414071|
+2026-12-28 22:42:19|command|root@host|'zypper' '--non-interactive' 'update' 'curl'|
+2026-12-28 22:42:20|install|libcurl4|8.14.1-150600.4.40.1|x86_64||repo-sle-update|3774a112aad7e8dcf34953530f63ebcb34ab23157c58e262c3a9757099d7e419|
+2026-12-28 22:42:20|install|curl|8.14.1-150600.4.40.1|x86_64|root@host|repo-sle-update|2341fb68df493f7f894715827edddd07f97fd89e41d79b3a693d60dcf94cb87f|

@@ -1,21 +1,20 @@
 //! apt. Only root can refresh its lists, which Debian and Ubuntu do daily by themselves, so
 //! this reads them as they are.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
 use super::{Entry, seconds};
-use crate::packages::Pending;
+use crate::packages::{Held, Pending, Waiting};
 use crate::programs::{Programs, Updates};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// From when on the lists count as old, in days.
 const OLD: u64 = 2;
 
-pub fn held<P: Programs>(updates: &Updates<P>) -> BTreeSet<String> {
+pub fn held<P: Programs>(updates: &Updates<P>) -> Held {
     let text = updates.text(&["apt-mark", "showhold"]).unwrap_or_default();
-    text.lines().map(str::to_owned).collect()
+    text.lines().map(|name| (name.to_owned(), true)).collect()
 }
 
 /// Reads lines such as "Inst bash [5.2-1] (5.2-2 Debian:12 [amd64])". New packages, which
@@ -33,7 +32,8 @@ pub fn pending<P: Programs>(updates: &Updates<P>) -> Option<Pending> {
         let (name, rest) = line.strip_prefix("Inst ")?.split_once(" [")?;
         let (_, new) = rest.split_once("] (")?;
         let version = new.split_whitespace().next()?;
-        Some((name.to_owned(), format!("{name}  {version}")))
+        let waiting = Waiting::new(format!("{name}  {version}"));
+        Some((name.to_owned(), waiting))
     });
     Some(upgrades.collect())
 }

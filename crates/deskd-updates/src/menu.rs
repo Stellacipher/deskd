@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, SystemTime};
 
+use deskd_core::command::exists;
 use deskd_core::text::clean;
 use deskd_ui::edge::Along;
 use deskd_ui::gdk::Key;
@@ -111,10 +112,16 @@ struct Listed {
 
 impl Listed {
     fn show(&self, releasing: bool) {
-        let Package { ticked, held, .. } = self.package;
+        let Package {
+            ticked,
+            held,
+            fixed,
+            ..
+        } = self.package;
         self.tick
             .set_text(if ticked { "\u{f046}" } else { "\u{f096}" });
         self.note.set_text(match (releasing || ticked, held) {
+            _ if fixed => "held elsewhere",
             (true, _) => self.package.source.name(),
             (false, true) => "held",
             (false, false) => "will be held",
@@ -505,13 +512,20 @@ impl UpdatesMenu {
         self.say(&if !waiting.is_empty() {
             format!("Checking {waiting}…")
         } else if !failed.is_empty() {
-            format!("Couldn't check {failed}")
+            match self.updates.missing(exists) {
+                Some(package) => format!("Install {package} to check for updates"),
+                None => format!("Couldn't check {failed}"),
+            }
         } else if self.updates.sources.is_empty() {
             "No supported package manager".into()
         } else if self.listed.borrow().is_empty() {
             with_hint("Everything is up to date")
         } else {
-            with_hint("Unticked packages are held back until released")
+            with_hint(if self.updates.updates_all() {
+                "Unticked packages are held back, which can break others here in time"
+            } else {
+                "Unticked packages are held back until released"
+            })
         });
         drop(found);
         self.show_action();
@@ -570,7 +584,7 @@ impl UpdatesMenu {
 
     fn toggle(&self, at: usize) {
         if let Some(listed) = self.listed.borrow_mut().get_mut(at) {
-            listed.package.ticked = !listed.package.ticked;
+            listed.package.ticked = !listed.package.ticked && !listed.package.fixed;
             listed.show(self.is_releasing());
         }
         self.show_action();
