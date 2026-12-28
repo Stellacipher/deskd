@@ -76,8 +76,9 @@ for example in examples/hooks/theme.d/*; do
     [[ -e $hooks/${example##*/} ]] || unused+=("${example##*/}")
 done
 if ((${#unused[@]})); then
-    note "Apps that can follow the theme with an example hook: ${unused[*]}"
-    note "To use one: mkdir -p $hooks && cp $PWD/examples/hooks/theme.d/NAME $hooks/"
+    note "deskd doesn't change the theme of other apps by itself, as it did before."
+    note "There are example hooks for: ${unused[*]}"
+    note "To use one: mkdir -p '$hooks' && cp '$PWD/examples/hooks/theme.d/NAME' '$hooks/'"
 fi
 
 log "Starting"

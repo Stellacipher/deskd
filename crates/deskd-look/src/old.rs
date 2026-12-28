@@ -24,8 +24,11 @@ pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
         config::write_atomic(&theme::file(paths), &themes(&text))?;
         imported.push("Themes");
     }
-    if move_to_extra(paths)? {
-        imported.push("Themes");
+    match move_to_extra(paths) {
+        Ok(true) => imported.push("Themes"),
+        Ok(false) => {}
+        // The other settings don't depend on it, and reading the themes names the old keys.
+        Err(error) => eprintln!("deskd: {error:#}"),
     }
     let look = Look::load(paths)?;
     let mut changes = Vec::new();
@@ -176,6 +179,8 @@ fn wallpapers(paths: &Paths) -> Vec<Setting> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
     use crate::files::link;
     use crate::wallpaper::tests::home;
@@ -252,13 +257,30 @@ mod tests {
 
     #[test]
     fn a_mistake_in_the_themes_stops_no_other_import() {
-        let (_folder, paths) = home();
-        config::write_atomic(&theme::file(&paths), "[a").unwrap();
-        let old = paths.user_config.join("waybar/appearance.conf");
-        config::write_atomic(&old, "text_size\t20\n").unwrap();
-        import(&paths).unwrap();
-        assert_eq!(Look::load(&paths).unwrap().text.size.get(), 20);
-        assert_eq!(fs::read_to_string(theme::file(&paths)).unwrap(), "[a");
+        let theme = "[a]\nlabel = \"A\"\nmode = \"dark\"\nzed = \"X\"\n";
+        let wrong = format!("{theme}extra = \"s\"\n");
+        for (text, is_read_only) in [("[a", false), (wrong.as_str(), false), (theme, true)] {
+            let (_folder, paths) = home();
+            let real = paths.home.join("store/themes.toml");
+            config::write_atomic(&real, text).unwrap();
+            link(&real, &theme::file(&paths)).unwrap();
+            let allow = |mode| {
+                let mode = fs::Permissions::from_mode(mode);
+                fs::set_permissions(real.parent().unwrap(), mode).unwrap();
+            };
+            if is_read_only {
+                allow(0o555);
+            }
+            let old = paths.user_config.join("waybar/appearance.conf");
+            config::write_atomic(&old, "text_size\t20\n").unwrap();
+            let imported = import(&paths);
+            allow(0o755);
+            assert_eq!(imported.unwrap(), ["Theme, wallpapers and appearance"]);
+            assert_eq!(Look::load(&paths).unwrap().text.size.get(), 20);
+            assert_eq!(fs::read_to_string(theme::file(&paths)).unwrap(), text);
+            // `deskd config check` tells about it.
+            assert!(theme::themes(&paths).is_err());
+        }
     }
 
     #[test]

@@ -2,10 +2,10 @@
 //! through the user's hooks.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use deskd_core::command::run;
 use deskd_core::config::{self, Change, ConfigError};
 use deskd_core::hypr::Hypr;
@@ -137,8 +137,7 @@ pub fn switch(paths: &Paths, hypr: Option<&Hypr>, name: &str) -> Result<()> {
     let _ = run(&["pkill", "-USR2", "-x", "waybar"]);
 
     // Last, as hooks can restart programs that read what has changed here.
-    let folder = paths.config.join("hooks/theme.d");
-    let hooked = hooks::run(&folder, &variables(name, theme), hooks::LIMIT);
+    let hooked = run_hooks(paths, name, theme);
     let reloaded = match reloaded {
         Some(Err(error)) => Err(anyhow!("Hyprland didn't reload: {error}")),
         _ => Ok(()),
@@ -151,6 +150,17 @@ pub fn switch(paths: &Paths, hypr: Option<&Hypr>, name: &str) -> Result<()> {
         bail!("{}", problems.join("; "));
     }
     Ok(())
+}
+
+/// The menu, the command and an edit of look.toml can switch at the same time. One waits
+/// for the other here, and the hooks of a theme that isn't in use any more don't run.
+fn run_hooks(paths: &Paths, name: &str, theme: &Theme) -> Result<()> {
+    let folder = paths.config.join("hooks/theme.d");
+    fs::create_dir_all(&paths.state)?;
+    let lock = File::create(paths.state.join("theme-hooks.lock"))?;
+    lock.lock().context("the lock for hooks")?; // until this returns
+    let is_wanted = || current(paths).as_deref() == Some(name);
+    hooks::run(&folder, &variables(name, theme), hooks::LIMIT, is_wanted)
 }
 
 /// What hooks get to know.
@@ -168,7 +178,10 @@ fn variables(name: &str, theme: &Theme) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::PoisonError;
+
     use super::*;
+    use crate::hooks::tests::{ALONE, hook};
     use crate::wallpaper::tests::home;
 
     #[test]
@@ -190,6 +203,37 @@ mod tests {
                 "{problem}"
             );
         }
+    }
+
+    #[test]
+    fn apps_end_up_with_the_last_of_two_switches() {
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_folder, paths) = home();
+        let folder = paths.config.join("hooks/theme.d");
+        fs::create_dir_all(&folder).unwrap();
+        let out = paths.home.join("out");
+        let out = out.display();
+        let slow = format!("[ $DESKD_THEME = b ] || {{ echo >'{out}.started'; sleep 1; }}");
+        hook(&folder, "1", &slow);
+        hook(&folder, "2", &format!("echo $DESKD_THEME >>'{out}'"));
+        let theme = Theme {
+            label: "T".into(),
+            mode: Mode::Dark,
+            extra: BTreeMap::new(),
+        };
+        link(Path::new("colors-a.css"), &colors(&paths)).unwrap();
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| run_hooks(&paths, "a", &theme));
+            while !paths.home.join("out.started").exists() {
+                assert!(!first.is_finished(), "the first hook didn't start");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            link(Path::new("colors-b.css"), &colors(&paths)).unwrap();
+            run_hooks(&paths, "b", &theme).unwrap();
+            first.join().unwrap().unwrap();
+        });
+        let themes = fs::read_to_string(paths.home.join("out")).unwrap();
+        assert_eq!(themes, "b\n");
     }
 
     #[test]

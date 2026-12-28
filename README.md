@@ -154,6 +154,8 @@ ln -sf "themes/$DESKD_THEME.conf" ~/.config/kitty/theme.conf
 pkill -USR1 -x kitty || true
 ```
 
+Make it executable with `chmod +x`; deskd skips files that aren't.
+
 A hook that fails, or takes over 10 seconds and is ended, is named where you switched; the
 theme stays switched. Hooks can run more than once for the same theme.
 

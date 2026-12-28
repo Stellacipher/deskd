@@ -17,9 +17,18 @@ pub(crate) const EXTRA: &str = "DESKD_EXTRA_";
 
 /// Run the programs in a folder, one at a time in order of name. All of them run, even if
 /// some fail; the error names those. They can run more than once for the same theme.
-pub(crate) fn run(folder: &Path, variables: &[(String, String)], limit: Duration) -> Result<()> {
+/// `is_wanted` is asked before each, and ends it early.
+pub(crate) fn run(
+    folder: &Path,
+    variables: &[(String, String)],
+    limit: Duration,
+    is_wanted: impl Fn() -> bool,
+) -> Result<()> {
     let mut failed = Vec::new();
     for file in programs(folder).with_context(|| folder.display().to_string())? {
+        if !is_wanted() {
+            break;
+        }
         let problem = match run_one(&file, variables, limit) {
             Ok(Some(status)) if status.success() => continue,
             Ok(Some(status)) => status.to_string(),
@@ -94,14 +103,14 @@ fn end(child: &mut Child) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use super::*;
 
     /// One test at a time: a program that another starts while a script is being written
     /// would hold that script open, and then it can't run.
-    static ALONE: Mutex<()> = Mutex::new(());
+    pub(crate) static ALONE: Mutex<()> = Mutex::new(());
     type Home = (tempfile::TempDir, MutexGuard<'static, ()>);
 
     /// A folder for hooks, and one next to it for what they write.
@@ -120,7 +129,7 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    fn hook(folder: &Path, name: &str, commands: &str) {
+    pub(crate) fn hook(folder: &Path, name: &str, commands: &str) {
         write(folder, name, &format!("#!/bin/sh\n{commands}\n"), 0o755);
     }
 
@@ -146,7 +155,7 @@ mod tests {
             hook(&hooks, name, &commands);
         }
         write(&hooks, "c", "#!/bin/sh\necho c >>\"$OUT/log\"\n", 0o644);
-        run(&hooks, &variables(&out), LIMIT).unwrap();
+        run(&hooks, &variables(&out), LIMIT, || true).unwrap();
         let log = fs::read_to_string(out.join("log")).unwrap();
         assert_eq!(log, "a nord\nb nord\n");
     }
@@ -154,7 +163,10 @@ mod tests {
     #[test]
     fn no_folder_means_no_hooks() {
         let (home, _hooks, out) = folders();
-        run(&home.0.path().join("none"), &variables(&out), LIMIT).unwrap();
+        run(&home.0.path().join("none"), &variables(&out), LIMIT, || {
+            true
+        })
+        .unwrap();
     }
 
     #[test]
@@ -163,7 +175,7 @@ mod tests {
         hook(&hooks, "a", "exit 3");
         write(&hooks, "b", "not a program", 0o755);
         hook(&hooks, "c", "echo >\"$OUT/c\"");
-        let problem = run(&hooks, &variables(&out), LIMIT).unwrap_err();
+        let problem = run(&hooks, &variables(&out), LIMIT, || true).unwrap_err();
         let problem = problem.to_string();
         assert!(problem.contains("a (exit status: 3), b ("), "{problem}");
         assert!(!problem.contains("c ("), "{problem}");
@@ -175,7 +187,10 @@ mod tests {
         let (_home, hooks, out) = folders();
         hook(&hooks, "slow", "sleep 60 &\necho $! >\"$OUT/pid\"\nwait");
         let start = Instant::now();
-        let problem = run(&hooks, &variables(&out), Duration::from_millis(300)).unwrap_err();
+        let problem = run(&hooks, &variables(&out), Duration::from_millis(300), || {
+            true
+        })
+        .unwrap_err();
         assert!(start.elapsed() < Duration::from_secs(5));
         assert!(problem.to_string().contains("slow (took over"), "{problem}");
         let pid = fs::read_to_string(out.join("pid")).unwrap();
@@ -190,7 +205,7 @@ mod tests {
         let (_home, hooks, out) = folders();
         hook(&hooks, "a", "sleep 3 &");
         let start = Instant::now();
-        run(&hooks, &variables(&out), LIMIT).unwrap();
+        run(&hooks, &variables(&out), LIMIT, || true).unwrap();
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 }
