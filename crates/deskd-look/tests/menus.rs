@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,6 +11,12 @@ const LOOK: &str = ".config/deskd/look.toml";
 
 fn link(desk: &Desk, path: &str) -> PathBuf {
     fs::read_link(desk.path(path)).unwrap_or_default()
+}
+
+fn hook(desk: &Desk, name: &str, commands: &str) {
+    let path = format!(".config/deskd/hooks/theme.d/{name}");
+    desk.write(&path, format!("#!/bin/sh\n{commands}\n"));
+    fs::set_permissions(desk.path(&path), fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 fn prepare(desk: &Desk) {
@@ -32,16 +39,21 @@ fn prepare(desk: &Desk) {
         ("rose-pine", "Rosé Pine", "dark"),
         ("day", "Day", "light"),
     ] {
-        list += &format!("[{name}]\nlabel = \"{label}\"\nmode = \"{mode}\"\nzed = \"Z {label}\"\n");
+        list += &format!(
+            "[{name}]\nlabel = \"{label}\"\nmode = \"{mode}\"\n[{name}.extra]\nzed = \"Z {label}\"\n"
+        );
         let colors = desk.read(".config/waybar/colors-test.css");
         desk.write(&format!(".config/waybar/colors-{name}.css"), colors);
-        desk.write(
-            &format!(".config/alacritty/{name}.toml"),
-            format!("# {name}"),
-        );
     }
     desk.write(".config/deskd/themes.toml", list);
-    desk.write(".config/zed/settings.json", "{\"theme\": \"Z Test\"}");
+    desk.write(".config/gtk-3.0/settings.ini", "mine");
+    let variables = "$DESKD_THEME $DESKD_MODE $DESKD_EXTRA_ZED";
+    let out = desk.path("hooked");
+    hook(
+        desk,
+        "tell",
+        &format!("echo \"{variables}\" >'{}'", out.display()),
+    );
     desk.compositor.answer(
         "monitors",
         &serde_json::json!([{"name": "eDP-1"}, {"name": "DP-2"}]),
@@ -66,42 +78,49 @@ fn themes(desk: &Desk) {
         link(desk, ".config/hypr/theme.lua"),
         Path::new("themes/rose-pine.lua")
     );
-    assert_eq!(
-        link(desk, ".config/rofi/theme.rasi"),
-        Path::new("rose-pine.rasi")
-    );
-    assert_eq!(
-        link(desk, ".config/gtk-3.0/settings.ini"),
-        Path::new("settings-dark.ini")
-    );
-    assert_eq!(desk.read(".config/alacritty/theme.toml"), "# rose-pine");
-    assert_eq!(
-        desk.read(".config/zed/settings.json"),
-        "{\"theme\": \"Z Rosé Pine\"}"
-    );
+    // Other apps are left to the hooks.
+    assert_eq!(desk.read("hooked"), "rose-pine dark Z Rosé Pine\n");
+    assert_eq!(desk.read(".config/gtk-3.0/settings.ini"), "mine");
+    for app in ["alacritty", "rofi", "zed"] {
+        assert!(!desk.path(&format!(".config/{app}")).exists(), "{app}");
+    }
     assert_eq!(desk.read(LOOK), "theme = \"rose-pine\"\n");
     assert_eq!(desk.compositor.commands(), ["/reload"]);
     let log = desk.log().join("\n");
     for command in [
         "gsettings set org.gnome.desktop.interface color-scheme prefer-dark",
         "pkill -USR2 -x waybar",
-        "timeout 2 swaync-client -rs",
-        "systemctl --user restart xdg-desktop-portal-gtk.service",
     ] {
         assert!(log.contains(command), "{command} is not in {log}");
     }
-    assert!(!log.contains("nautilus -q"));
+    for other in ["swaync-client", "nautilus", "portal"] {
+        assert!(!log.contains(other), "{other} is in {log}");
+    }
 
     // A file that is missing.
-    fs::remove_file(desk.path(".config/alacritty/day.toml")).unwrap();
+    let colors = desk.path(".config/waybar/colors-day.css");
+    let moved = colors.with_extension("moved");
+    fs::rename(&colors, &moved).unwrap();
     desk.tap(Key::Escape);
     desk.type_text("light");
     desk.enter();
-    desk.wait("the problem", || desk.shows("alacritty/day.toml"));
+    desk.wait("the problem", || desk.shows("colors-day.css"));
     assert_eq!(
         link(desk, ".config/waybar/colors.css"),
         Path::new("colors-rose-pine.css")
     );
+
+    // A hook that fails is named, and the theme is switched anyway.
+    fs::rename(&moved, &colors).unwrap();
+    hook(desk, "broken", "exit 1");
+    desk.enter();
+    desk.wait("the hook's name", || desk.shows("broken"));
+    assert_eq!(
+        link(desk, ".config/waybar/colors.css"),
+        Path::new("colors-day.css")
+    );
+    assert_eq!(desk.read("hooked"), "day light Z Day\n");
+    fs::remove_file(desk.path(".config/deskd/hooks/theme.d/broken")).unwrap();
 
     // Edited by hand.
     desk.write(LOOK, "theme = \"test\"\n");

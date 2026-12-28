@@ -12,7 +12,8 @@ use rustix::process::{Pid, Signal, kill_process_group};
 
 /// How long each script may take.
 pub(crate) const LIMIT: Duration = Duration::from_secs(10);
-const EXTRA: &str = "DESKD_EXTRA_";
+/// How the variables with a theme's `extra` start.
+pub(crate) const EXTRA: &str = "DESKD_EXTRA_";
 
 /// Run the programs in a folder, one at a time in order of name. All of them run, even if
 /// some fail; the error names those. They can run more than once for the same theme.

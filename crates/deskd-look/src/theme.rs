@@ -1,10 +1,11 @@
-//! The theme of the desktop: Hyprland, Waybar, swaync, rofi, Alacritty, GTK and Zed.
+//! The theme of the desktop: Hyprland, Waybar and light or dark. Other apps follow it
+//! through the user's hooks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use deskd_core::command::run;
 use deskd_core::config::{self, Change, ConfigError};
 use deskd_core::hypr::Hypr;
@@ -13,6 +14,7 @@ use deskd_core::paths::Paths;
 use serde::Deserialize;
 
 use crate::files::link;
+use crate::hooks;
 use crate::wallpaper;
 
 /// One of the tables in themes.toml. Its name is part of the names of its files.
@@ -21,10 +23,9 @@ use crate::wallpaper;
 pub struct Theme {
     pub label: String,
     pub mode: Mode,
-    /// The name of Alacritty's and rofi's file, if that isn't the theme's.
-    pub palette: Option<String>,
-    /// What Zed calls it.
-    pub zed: Option<String>,
+    /// What the user's hooks get to know about it.
+    #[serde(default)]
+    pub extra: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -60,7 +61,30 @@ pub fn themes(paths: &Paths) -> Result<Themes, ConfigError> {
             message: format!("the name \"{name}\" may only have letters, digits, - and _"),
         });
     }
+    for (name, theme) in &themes {
+        if let Some(problem) = odd_extra(theme) {
+            return Err(ConfigError {
+                file: file(paths),
+                line: None,
+                message: format!("in {name}.extra, {problem}"),
+            });
+        }
+    }
     Ok(themes)
+}
+
+/// Why a key can't be the name of a variable.
+fn odd_extra(theme: &Theme) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    theme.extra.keys().find_map(|key| {
+        if key.is_empty() || key.contains(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+            Some(format!("\"{key}\" may only have letters, digits and _"))
+        } else if !seen.insert(key.to_ascii_uppercase()) {
+            Some(format!("\"{key}\" is there twice, as capitals don't count"))
+        } else {
+            None
+        }
+    })
 }
 
 fn colors(paths: &Paths) -> PathBuf {
@@ -82,10 +106,7 @@ pub fn switch(paths: &Paths, hypr: Option<&Hypr>, name: &str) -> Result<()> {
         let names: Vec<&str> = themes.keys().map(String::as_str).collect();
         bail!("no theme \"{name}\"; the themes are: {}", names.join(", "));
     };
-    let palette = theme.palette.as_deref().unwrap_or(name);
     let in_config = |path: &str| paths.user_config.join(path);
-    let terminal = in_config(&format!("alacritty/{palette}.toml"));
-    let terminal = fs::read_to_string(&terminal).with_context(|| terminal.display().to_string())?;
     let sheet = in_config(&format!("waybar/colors-{name}.css"));
     if !sheet.is_file() {
         bail!("{} is missing", sheet.display());
@@ -101,19 +122,6 @@ pub fn switch(paths: &Paths, hypr: Option<&Hypr>, name: &str) -> Result<()> {
         Path::new(&format!("themes/{name}.lua")),
         &in_config("hypr/theme.lua"),
     )?;
-    link(
-        Path::new(&format!("{palette}.rasi")),
-        &in_config("rofi/theme.rasi"),
-    )?;
-    config::write_atomic(&in_config("alacritty/theme.toml"), &terminal)?;
-    // gtk.css takes Waybar's colors, so only light or dark needs switching.
-    link(
-        Path::new(&format!("settings-{}.ini", theme.mode.name())),
-        &in_config("gtk-3.0/settings.ini"),
-    )?;
-    if let Some(zed) = &theme.zed {
-        set_zed_theme(&in_config("zed/settings.json"), zed).context("Zed's settings")?;
-    }
 
     // From here on the programs are told. One that isn't there is no problem.
     let scheme = format!("prefer-{}", theme.mode.name());
@@ -127,61 +135,41 @@ pub fn switch(paths: &Paths, hypr: Option<&Hypr>, name: &str) -> Result<()> {
     let restored = wallpaper::restore(paths, hypr, name, &look);
     let reloaded = hypr.map(|hypr| hypr.request("/reload"));
     let _ = run(&["pkill", "-USR2", "-x", "waybar"]);
-    let _ = run(&["timeout", "2", "swaync-client", "-rs"]);
-    // The file chooser of GTK 3 apps. More than 5 restarts in 10 seconds would leave it
-    // stopped, so forget the earlier ones.
-    let portal = "xdg-desktop-portal-gtk.service";
-    let _ = run(&["systemctl", "--user", "reset-failed", portal]);
-    let _ = run(&["systemctl", "--user", "restart", portal]);
-    if run(&["pgrep", "-x", "nautilus"]).is_ok() {
-        let _ = run(&["nautilus", "-q"]); // it reads the colors when it starts
-    }
-    restored?;
-    match reloaded {
+
+    // Last, as hooks can restart programs that read what has changed here.
+    let folder = paths.config.join("hooks/theme.d");
+    let hooked = hooks::run(&folder, &variables(name, theme), hooks::LIMIT);
+    let reloaded = match reloaded {
         Some(Err(error)) => Err(anyhow!("Hyprland didn't reload: {error}")),
         _ => Ok(()),
-    }
-}
-
-/// Change the theme's name in Zed's settings, which have comments.
-fn set_zed_theme(file: &Path, name: &str) -> io::Result<()> {
-    let text = match fs::read_to_string(file) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        text => text?,
     };
-    match with_zed_theme(&text, name) {
-        Some(new) if new != text => config::write_atomic(file, &new),
-        _ => Ok(()),
+    let problems: Vec<String> = [restored, reloaded, hooked]
+        .into_iter()
+        .filter_map(|result| result.err().map(|error| format!("{error:#}")))
+        .collect();
+    if !problems.is_empty() {
+        bail!("{}", problems.join("; "));
     }
+    Ok(())
 }
 
-fn with_zed_theme(text: &str, name: &str) -> Option<String> {
-    const KEY: &str = "\"theme\"";
-    let value = text.find(KEY)? + KEY.len();
-    let rest = text[value..].trim_start().strip_prefix(':')?.trim_start();
-    // A light and a dark theme that follow the system are left alone.
-    let inside = rest.strip_prefix('"')?;
-    let start = text.len() - inside.len();
-    let end = start + inside.find('"')?;
-    Some(format!("{}{name}{}", &text[..start], &text[end..]))
+/// What hooks get to know.
+fn variables(name: &str, theme: &Theme) -> Vec<(String, String)> {
+    let extra = theme.extra.iter().map(|(key, value)| {
+        let key = format!("{}{}", hooks::EXTRA, key.to_ascii_uppercase());
+        (key, value.clone())
+    });
+    let own = [
+        ("DESKD_THEME".to_owned(), name.to_owned()),
+        ("DESKD_MODE".to_owned(), theme.mode.name().to_owned()),
+    ];
+    own.into_iter().chain(extra).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::wallpaper::tests::home;
-
-    #[test]
-    fn zed_keeps_everything_else() {
-        let text = "{\n  // \"mine\"\n  \"theme\" : \"One Dark\",\n  \"x\": \"One Dark\"\n}";
-        assert_eq!(
-            with_zed_theme(text, "Nord").unwrap(),
-            "{\n  // \"mine\"\n  \"theme\" : \"Nord\",\n  \"x\": \"One Dark\"\n}"
-        );
-        for other in ["{}", "{\"theme\": {\"light\": \"a\"}}", "{\"theme\": \"x"] {
-            assert_eq!(with_zed_theme(other, "Nord"), None, "{other}");
-        }
-    }
 
     #[test]
     fn mistakes_in_the_list_are_named() {
@@ -191,6 +179,17 @@ mod tests {
         assert_eq!(themes(&paths).unwrap_err().line, Some(3));
         write("[\"../x\"]\nlabel = \"A\"\nmode = \"dark\"\n");
         assert!(themes(&paths).unwrap_err().message.contains("../x"));
+        // These become names of variables, in capitals.
+        for (extra, key) in [("a-b = \"x\"", "a-b"), ("Zed = \"x\"\nzed = \"y\"", "zed")] {
+            write(&format!(
+                "[nord]\nlabel = \"N\"\nmode = \"dark\"\n[nord.extra]\n{extra}\n"
+            ));
+            let problem = themes(&paths).unwrap_err().message;
+            assert!(
+                problem.contains("nord") && problem.contains(key),
+                "{problem}"
+            );
+        }
     }
 
     #[test]

@@ -3,9 +3,10 @@
 use std::fs;
 
 use anyhow::{Context, Result};
-use deskd_core::config::{self, Change};
+use deskd_core::config::{self, Change, TableChange};
 use deskd_core::look::{Animation, Look};
 use deskd_core::paths::Paths;
+use toml_edit::{DocumentMut, Item};
 
 use crate::files::shorten;
 use crate::theme;
@@ -21,6 +22,9 @@ pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
     if !theme::file(paths).exists() && list.exists() {
         let text = fs::read_to_string(&list).with_context(|| list.display().to_string())?;
         config::write_atomic(&theme::file(paths), &themes(&text))?;
+        imported.push("Themes");
+    }
+    if move_to_extra(paths)? {
         imported.push("Themes");
     }
     let look = Look::load(paths)?;
@@ -58,12 +62,46 @@ pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {
     Ok(imported)
 }
 
+/// `zed` and `palette` were keys of their own when deskd still did what is now up to hooks.
+fn move_to_extra(paths: &Paths) -> Result<bool> {
+    let file = theme::file(paths);
+    // Reading the themes tells about a missing or broken file.
+    let Ok(document) = fs::read_to_string(&file)
+        .unwrap_or_default()
+        .parse::<DocumentMut>()
+    else {
+        return Ok(false);
+    };
+    let mut changes: Vec<TableChange> = Vec::new();
+    for (name, theme) in document.iter() {
+        let Some(theme) = theme.as_table_like() else {
+            continue;
+        };
+        let extra = theme.get("extra").and_then(Item::as_table_like);
+        for key in ["palette", "zed"] {
+            let Some(value) = theme.get(key).and_then(Item::as_value) else {
+                continue;
+            };
+            if extra.is_none_or(|extra| !extra.contains_key(key)) {
+                let table = vec![name.to_owned(), "extra".to_owned()];
+                changes.push((table, key.to_owned(), Change::Set(value.clone())));
+            }
+            changes.push((vec![name.to_owned()], key.to_owned(), Change::Remove));
+        }
+    }
+    if changes.is_empty() {
+        return Ok(false);
+    }
+    config::edit_tables(&file, changes)?;
+    Ok(true)
+}
+
 type Setting = (String, &'static str, Change);
 
 /// Turn "name|palette|mode|label|Zed theme" lines into themes.toml.
 fn themes(list: &str) -> String {
     let mut text = "# Each theme has waybar/colors-NAME.css and hypr/themes/NAME.lua.\n\
-                    # palette: the name of its files for Alacritty and rofi, if another.\n"
+                    # extra: for the scripts in hooks/theme.d.\n"
         .to_owned();
     for line in list.lines().filter(|line| !line.starts_with('#')) {
         let [name, palette, mode, label, zed] = line.split('|').collect::<Vec<_>>()[..] else {
@@ -75,6 +113,7 @@ fn themes(list: &str) -> String {
             value(label),
             value(mode)
         );
+        text += &format!("[{name}.extra]\n");
         if palette != name {
             text += &format!("palette = {}\n", value(palette));
         }
@@ -170,10 +209,56 @@ mod tests {
              [wallpapers.x]\nlockscreen = \"/other/b.png\"\n"
         );
         let themes = theme::themes(&paths).unwrap();
-        assert_eq!(themes["nord"].palette, None);
-        assert_eq!(themes["x"].palette.as_deref(), Some("y"));
+        assert_eq!(themes["nord"].extra.get("palette"), None);
+        assert_eq!(themes["nord"].extra["zed"], "Nord Dark");
+        assert_eq!(themes["x"].extra["palette"], "y");
         assert_eq!(themes["x"].label, "Rosé \"X\"");
         assert!(import(&paths).unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_keys_move_to_extra() {
+        let (_folder, paths) = home();
+        config::write_atomic(&Look::file(&paths), "theme = \"nord\"\n").unwrap();
+        let file = theme::file(&paths);
+        let text = "# mine\n[a]\nlabel = \"A\"\nmode = \"dark\"\nzed = \"X\" # why\n\
+                    palette = \"p\"\n\n[b]\nlabel = \"B\"\nmode = \"dark\"\nzed = \"old\"\n\
+                    [b.extra]\nzed = \"new\"\n";
+        config::write_atomic(&file, text).unwrap();
+        assert_eq!(import(&paths).unwrap(), ["Themes"]);
+        let themes = theme::themes(&paths).unwrap();
+        assert_eq!(themes["a"].extra["zed"], "X");
+        assert_eq!(themes["a"].extra["palette"], "p");
+        assert_eq!(themes["b"].extra["zed"], "new");
+        let moved = fs::read_to_string(&file).unwrap();
+        assert!(moved.contains("zed = \"X\" # why\n"), "{moved}");
+        assert!(moved.starts_with("# mine\n[a]\n"), "{moved}");
+        assert!(moved.find("[a.extra]") < moved.find("[b]"), "{moved}");
+        assert!(import(&paths).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(&file).unwrap(), moved);
+    }
+
+    #[test]
+    fn a_linked_list_stays_a_link() {
+        let (_folder, paths) = home();
+        let real = paths.home.join("dotfiles/themes.toml");
+        let text = "[a]\nlabel = \"A\"\nmode = \"dark\"\nzed = \"X\"\n";
+        config::write_atomic(&real, text).unwrap();
+        link(&real, &theme::file(&paths)).unwrap();
+        import(&paths).unwrap();
+        assert_eq!(fs::read_link(theme::file(&paths)).unwrap(), real);
+        assert!(fs::read_to_string(real).unwrap().contains("[a.extra]"));
+    }
+
+    #[test]
+    fn a_mistake_in_the_themes_stops_no_other_import() {
+        let (_folder, paths) = home();
+        config::write_atomic(&theme::file(&paths), "[a").unwrap();
+        let old = paths.user_config.join("waybar/appearance.conf");
+        config::write_atomic(&old, "text_size\t20\n").unwrap();
+        import(&paths).unwrap();
+        assert_eq!(Look::load(&paths).unwrap().text.size.get(), 20);
+        assert_eq!(fs::read_to_string(theme::file(&paths)).unwrap(), "[a");
     }
 
     #[test]
