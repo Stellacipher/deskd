@@ -12,7 +12,7 @@ use deskd_ui::menu::{Card, Context, Menu, NoSettings};
 use deskd_ui::rows::Row;
 use deskd_ui::{gio, glib};
 
-use crate::mounts::{DF, Mount, parse};
+use crate::mounts::{DF, Mount, parse, percent};
 
 pub struct DiskMenu {
     this: Weak<Self>,
@@ -148,7 +148,10 @@ impl DiskMenu {
                 size, used, free, ..
             } = mount;
             let info = match measured {
-                Some(used) => format!("{used}   {free} free"),
+                Some(used) => match percent(used, size) {
+                    Some(part) => format!("{used} of {size}, {part}   {free} free"),
+                    None => format!("{used}   {free} free"),
+                },
                 None if mount.is_part => "measuring…".into(),
                 None => format!("{used} of {size}, {}   {free} free", mount.part),
             };

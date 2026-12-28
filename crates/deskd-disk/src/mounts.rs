@@ -57,9 +57,40 @@ fn mount(line: &str) -> Option<Mount> {
     })
 }
 
+/// How much of a size this is, rounded up like `df` does. Both are as `du -h` writes them.
+pub fn percent(used: &str, size: &str) -> Option<String> {
+    let part = bytes(used)? / bytes(size).filter(|size| *size > 0.0)?;
+    Some(format!("{}%", (part * 100.0).ceil()))
+}
+
+fn bytes(text: &str) -> Option<f64> {
+    let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let unit = match &text[digits.len()..] {
+        "" => 0,
+        unit => "KMGTPE".find(unit)? + 1,
+    };
+    // A comma in some languages.
+    let number: f64 = digits.replace(',', ".").parse().ok()?;
+    Some(number * 1024_f64.powi(unit as i32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_of_a_disk() {
+        for (used, size, part) in [
+            ("3.2G", "60G", Some("6%")),
+            ("300M", "1.8T", Some("1%")),
+            ("30G", "60G", Some("50%")),
+            ("0", "60G", Some("0%")),
+            ("?", "60G", None),
+            ("1G", "0", None),
+        ] {
+            assert_eq!(percent(used, size).as_deref(), part, "{used} of {size}");
+        }
+    }
 
     #[test]
     fn mounts() {

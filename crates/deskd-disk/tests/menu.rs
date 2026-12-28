@@ -38,7 +38,7 @@ fn disk() {
     });
     std::fs::remove_file(desk.path("slow")).unwrap();
     desk.open("disk");
-    desk.wait("the size", || desk.shows("3.2G   50G free"));
+    desk.wait("the size", || desk.shows("3.2G of 60G, 6%   50G free"));
     assert!(!desk.shows("measuring…"));
     desk.check_sizes();
 
