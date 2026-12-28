@@ -11,6 +11,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use deskd_core::paths::Paths;
 use deskd_core::{field, ipc};
 use deskd_media::Button;
+use deskd_power::log::{sample, totals};
+use deskd_power::warn;
 
 const SERVICE: &str = "deskd.service";
 /// How long the daemon may take to start.
@@ -46,6 +48,16 @@ enum Command {
     Notifications,
     /// Print a line for the lock screen
     Lock { line: LockLine },
+    /// Run a background job once; for its systemd unit
+    Run {
+        #[command(subcommand)]
+        job: Job,
+    },
+    /// Show which programs used the battery
+    BatteryReport {
+        #[arg(default_value_t = 7)]
+        days: u32,
+    },
     /// Work with the settings in ~/.config/deskd
     Config {
         #[command(subcommand)]
@@ -98,6 +110,18 @@ enum LockLine {
 }
 
 #[derive(Subcommand)]
+enum Job {
+    /// Note the programs that use the battery
+    BatteryLog,
+    /// Warn about a low battery, and suspend at 2%
+    BatteryWarn {
+        /// Only print what it would do
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum ConfigCommand {
     /// Name the file, line and problem of every mistake
     Check,
@@ -124,6 +148,10 @@ fn main() -> ExitCode {
         } => deskd_media::raise(),
         Command::Notifications => deskd_media::toggle_panel(),
         Command::Lock { line } => print_line(line),
+        Command::Run { job } => run_job(job),
+        Command::BatteryReport { days } => {
+            Paths::from_env().and_then(|paths| totals::print(&paths, days))
+        }
         Command::Daemon | Command::Config { .. } | Command::Import => become_menus(),
     };
     match result {
@@ -132,6 +160,14 @@ fn main() -> ExitCode {
             eprintln!("deskd: {error:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run_job(job: Job) -> Result<()> {
+    let paths = Paths::from_env()?;
+    match job {
+        Job::BatteryLog => sample::run_once(&paths),
+        Job::BatteryWarn { dry_run } => warn::run_once(&paths, dry_run),
     }
 }
 

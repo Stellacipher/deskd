@@ -2,8 +2,8 @@
 
 The menus and bar fields of a Hyprland desktop as one Rust program. It replaces a set
 of Python and Bash scripts step by step. So far it has the Mouse & trackpad menu, the
-bar fields, the volume and brightness keys, two lock screen lines and the bar over
-fullscreen windows. See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md)
+bar fields, the volume and brightness keys, two lock screen lines, the battery jobs and the
+bar over fullscreen windows. See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md)
 and the [trial's results](docs/trial-results.md).
 
 ## Install
@@ -31,9 +31,11 @@ After installing a new build: `systemctl --user restart deskd`.
 | `deskd volume up\|down\|mute`, `deskd mic mute`, `deskd brightness up\|down` | keys |
 | `deskd media raise`, `deskd notifications` | clicks in the bar |
 | `deskd lock weather\|now-playing` | hyprlock |
+| `deskd run battery-log`, `deskd run battery-warn [--dry-run]` | systemd timers, every minute |
+| `deskd battery-report [DAYS]` | which programs used the battery |
 | `deskd config check`, `deskd import` | settings |
 
-They use `playerctl`, `swaync-client`, `wpctl`, `brightnessctl`, `notify-send`, `busctl`,
+They use `systemctl`, `playerctl`, `swaync-client`, `wpctl`, `brightnessctl`, `notify-send`, `busctl`,
 `curl` and `setpriv`.
 
 ## Settings
@@ -81,7 +83,8 @@ tap_to_click = false
 | `deskd-pointer` | Mouse & trackpad: `settings.rs` without GTK, and `menu.rs` |
 | `deskd-bar` | The bar over fullscreen windows, a thread of the daemon |
 | `deskd-calendar`, `deskd-weather`, `deskd-system`, `deskd-media` | Bar fields |
-| `deskd-audio`, `deskd-power` | Volume and brightness keys |
+| `deskd-audio` | Volume keys |
+| `deskd-power` | Battery warnings and log, brightness keys |
 
 - `cargo test --workspace`, and `scripts/test-headless.sh` for the tests that need a
   display (needs `weston`).

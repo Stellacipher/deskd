@@ -19,6 +19,11 @@ pub fn has_words(text: &str, search: &str) -> bool {
         .all(|word| text.contains(word))
 }
 
+/// The part after the last slash.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

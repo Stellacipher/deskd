@@ -16,7 +16,7 @@ pub struct Paths {
     pub cache: PathBuf,
     /// Everyone's settings, `~/.config`.
     pub user_config: PathBuf,
-    /// Where /sys and /run are.
+    /// Where /sys, /proc and /run are. Tests of whole commands set it with `DESKD_ROOT`.
     pub root: PathBuf,
 }
 
@@ -36,7 +36,7 @@ impl Paths {
             state: folder("XDG_STATE_HOME", ".local/state").join("deskd"),
             cache: folder("XDG_CACHE_HOME", ".cache"),
             user_config,
-            root: "/".into(),
+            root: folder("DESKD_ROOT", "/"),
         })
     }
 }

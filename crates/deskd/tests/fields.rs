@@ -442,3 +442,61 @@ fn raising_a_player_reads_its_name() {
         .unwrap();
     assert_eq!(nothing, "");
 }
+
+/// A battery to run the battery jobs with. They can't reach the real `systemctl`.
+fn battery(home: &Home, status: &str, capacity: u32) {
+    let battery = home.path("root/sys/class/power_supply/BAT0");
+    fs::create_dir_all(&battery).unwrap();
+    fs::write(battery.join("status"), status).unwrap();
+    fs::write(battery.join("capacity"), capacity.to_string()).unwrap();
+    home.program("notify-send", "");
+    home.program("systemctl", "");
+}
+
+fn run_job(home: &Home, arguments: &[&str]) -> std::process::Output {
+    home.command(&[&["run"], arguments].concat())
+        .env("DESKD_ROOT", home.path("root"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn an_almost_empty_battery_suspends_after_a_warning() {
+    let home = Home::new();
+    battery(&home, "Discharging", 2);
+    let start = Instant::now();
+    assert!(run_job(&home, &["battery-warn"]).status.success());
+    assert!(
+        start.elapsed() >= Duration::from_secs(10),
+        "time to plug in"
+    );
+    assert_eq!(
+        home.read("log"),
+        "notify-send -a battery -u critical -h string:x-canonical-private-synchronous:battery \
+         Battery critically low 2% — suspending shortly.\nsystemctl suspend\n"
+    );
+    assert_eq!(home.read("run/battery-notify.state"), "2\n");
+}
+
+#[test]
+fn a_dry_run_only_prints_and_keeps_its_own_state() {
+    let home = Home::new();
+    battery(&home, "Discharging", 2);
+    let output = run_job(&home, &["battery-warn", "--dry-run"]);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "would notify (critical): Battery critically low: 2% — suspending shortly.\nwould suspend\n"
+    );
+    assert_eq!(home.read("log"), "");
+    assert!(!home.path("run/battery-notify.state").exists());
+}
+
+#[test]
+fn a_battery_warning_that_cannot_work_fails() {
+    let home = Home::new();
+    home.program("systemctl", "");
+    fs::create_dir(home.path("root")).unwrap();
+    let output = run_job(&home, &["battery-warn"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no battery"));
+}

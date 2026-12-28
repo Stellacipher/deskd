@@ -24,8 +24,8 @@ anyhow     = "1"
 clap       = { version = "4", features = ["derive"] }
 gtk4       = { version = "0.11", features = ["v4_16"] }
 gtk4-layer-shell = "0.9"
-jiff       = "1"
-rustix     = { version = "1", features = ["event", "fs", "process", "time"] }
+jiff       = { version = "1", features = ["serde"] }
+rustix     = { version = "1", features = ["event", "fs", "param", "process", "time"] }
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile   = "3"
