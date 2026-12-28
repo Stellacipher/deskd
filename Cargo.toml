@@ -14,6 +14,7 @@ deskd-pointer = { path = "crates/deskd-pointer" }
 deskd-ui = { path = "crates/deskd-ui" }
 
 anyhow     = "1"
+clap       = { version = "4", features = ["derive"] }
 gtk4       = { version = "0.11", features = ["v4_16"] }
 gtk4-layer-shell = "0.9"
 serde      = { version = "1", features = ["derive"] }
