@@ -73,6 +73,8 @@ trait AnyMenu {
     fn captured(&self, press: &Press) -> bool;
     fn key(&self, row: Option<&Row>, key: Key) -> bool;
     fn beside(&self, row: &Row, arrow: Arrow) -> Option<String>;
+    fn moved_to(&self, row: &Row);
+    fn opened_for(&self, what: &str) -> bool;
     fn wheel(&self, by: i32);
     fn fit(&self, look: &Look);
     fn reload(&self) -> Result<(), ConfigError>;
@@ -123,6 +125,14 @@ impl<M: Menu> AnyMenu for Loaded<M> {
 
     fn beside(&self, row: &Row, arrow: Arrow) -> Option<String> {
         self.menu.beside(row, arrow)
+    }
+
+    fn moved_to(&self, row: &Row) {
+        self.menu.moved_to(row);
+    }
+
+    fn opened_for(&self, what: &str) -> bool {
+        self.menu.opened_for(what)
     }
 
     fn wheel(&self, by: i32) {
@@ -369,10 +379,10 @@ impl Host {
         found
     }
 
-    /// Open a menu with this row selected.
+    /// Open a menu with this row selected, or for something else that it knows.
     pub fn open_at(self: &Rc<Self>, path: &str, row: &str) -> bool {
         let found = self.open(path);
-        if found {
+        if found && !self.entry().is_some_and(|open| open.menu.opened_for(row)) {
             self.select_key(row);
         }
         found
@@ -591,6 +601,7 @@ impl Host {
             return;
         }
         self.select(&menu, row.key());
+        menu.menu.moved_to(row);
         if !row.has_buttons() {
             self.activate(&menu, row);
         }
@@ -645,8 +656,12 @@ impl Host {
                 menu.card.set_status("");
             }
             Key::Escape => self.close(),
-            Key::Up => self.select_key(rows[(at + rows.len() - 1) % rows.len()].key()),
-            Key::Down => self.select_key(rows[(at + 1) % rows.len()].key()),
+            Key::Up | Key::Down => {
+                let by = if key == Key::Up { rows.len() - 1 } else { 1 };
+                let to = &rows[(at + by) % rows.len()];
+                self.select_key(to.key());
+                menu.menu.moved_to(to);
+            }
             Key::Return | Key::KP_Enter => {
                 if !self.hold(key) {
                     self.activate(&menu, row);

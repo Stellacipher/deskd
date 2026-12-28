@@ -13,6 +13,8 @@ use crate::rows::Row;
 
 /// The longest a list gets, as a part of the screen below the bar.
 const LONGEST: f64 = 0.6;
+/// The shortest that a list gets to make room for other rows, in pixels.
+const SHORTEST: i32 = 120;
 
 /// Lists have a fixed height, so that the card doesn't resize while they change.
 #[derive(Clone, Copy)]
@@ -160,6 +162,14 @@ impl List {
         self.0.scroller.vadjustment().set_value(0.0);
     }
 
+    /// Scroll by a part of what shows. Returns whether there was more.
+    pub fn scroll_by(&self, part: f64) -> bool {
+        let place = self.0.scroller.vadjustment();
+        let before = place.value();
+        place.set_value(before + part * place.page_size());
+        place.value() != before
+    }
+
     pub fn set_height(&self, height: Height) {
         self.0.height.set(height);
     }
@@ -179,6 +189,13 @@ impl List {
             }
         };
         self.set_pixels(wanted, space);
+    }
+
+    /// Make it this much shorter, but keep a few rows.
+    pub(crate) fn shrink(&self, pixels: i32) {
+        let height = self.0.scroller.max_content_height();
+        let height = (height - pixels).max(height.min(SHORTEST));
+        self.set_pixels(height, i32::MAX);
     }
 
     pub(crate) fn set_pixels(&self, height: i32, space: i32) {

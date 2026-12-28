@@ -21,6 +21,7 @@ use deskd_system::{CpuMenu, MemoryMenu};
 use deskd_ui::Host;
 use deskd_ui::look::Look;
 use deskd_ui::menu::{Context, Menu};
+use deskd_updates::UpdatesMenu;
 use deskd_weather::WeatherMenu;
 
 fn menus() -> Vec<Registered> {
@@ -40,6 +41,7 @@ fn menus() -> Vec<Registered> {
         registered::<SoundMenu>(),
         registered::<PowerMenu>(),
         registered::<UsageMenu>(),
+        registered::<UpdatesMenu>(),
     ]
 }
 

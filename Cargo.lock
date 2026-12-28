@@ -175,6 +175,7 @@ dependencies = [
  "deskd-system",
  "deskd-testing",
  "deskd-ui",
+ "deskd-updates",
  "deskd-weather",
  "serde_json",
  "tempfile",
@@ -349,6 +350,20 @@ dependencies = [
  "serde",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "deskd-updates"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "jiff",
+ "rustix",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -144,6 +144,25 @@ enum Job {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Tell what the last automatic updates did
+    UpdateNotify,
+    /// Install, hold and release packages: ACTION SOURCE KEY …; for the menu
+    #[command(hide = true)]
+    UpdateInstall { steps: Vec<String> },
+    /// Turn automatic updates on or off; for the menu
+    #[command(hide = true)]
+    UpdateAuto {
+        #[arg(action = clap::ArgAction::Set)]
+        on: bool,
+    },
+    /// Show a notification, and its details if it is clicked
+    #[command(hide = true)]
+    UpdateClick {
+        urgency: String,
+        title: String,
+        body: String,
+        details: String,
+    },
     /// Try a change of the displays, and undo it unless "keep" is typed; for the menu
     #[command(hide = true)]
     DisplayTrial { trial: String },
@@ -215,6 +234,15 @@ fn run_job(job: Job) -> Result<()> {
     match job {
         Job::BatteryLog => sample::run_once(&paths),
         Job::BatteryWarn { dry_run } => warn::run_once(&paths, dry_run),
+        Job::UpdateNotify => deskd_updates::report_automatic(&paths),
+        Job::UpdateInstall { steps } => deskd_updates::install(&paths, &steps),
+        Job::UpdateAuto { on } => deskd_updates::set_automatic(&paths, on),
+        Job::UpdateClick {
+            urgency,
+            title,
+            body,
+            details,
+        } => deskd_updates::show_and_wait(&urgency, &title, &body, &details),
         Job::DisplayTrial { trial } => deskd_display::run_trial(&paths, &trial),
     }
 }

@@ -1,0 +1,166 @@
+//! The programs that do the work, and the files around them.
+
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::{env, io};
+
+use anyhow::{Context, Result};
+use deskd_core::paths::Paths;
+
+/// Runs programs. Tests have another one.
+pub trait Programs {
+    /// What a program printed. None: it failed, so its exit status isn't one of `ok`.
+    fn output(&self, words: &[&str], ok: &[i32]) -> Option<String>;
+    /// Run a program and return its exit status. What it prints is added to `log`.
+    fn status(&self, words: &[&str], log: Option<&Path>) -> Result<i32>;
+}
+
+#[derive(Clone)]
+pub struct Real;
+
+fn command(words: &[&str]) -> Command {
+    let mut command = Command::new(words[0]);
+    // Their output gets read here, so it must not be translated.
+    command.args(&words[1..]).env("LC_ALL", "C.UTF-8");
+    command.stdin(Stdio::null());
+    command
+}
+
+impl Programs for Real {
+    fn output(&self, words: &[&str], ok: &[i32]) -> Option<String> {
+        let output = command(words).stderr(Stdio::null()).output().ok()?;
+        let is_ok = output.status.code().is_some_and(|code| ok.contains(&code));
+        is_ok.then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn status(&self, words: &[&str], log: Option<&Path>) -> Result<i32> {
+        let mut command = command(words);
+        if let Some(log) = log {
+            let file = OpenOptions::new().create(true).append(true).open(log)?;
+            command.stdout(file.try_clone()?).stderr(file);
+        }
+        let status = match command.status() {
+            // As a shell does. One program is allowed to be missing.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(127),
+            status => status.with_context(|| words[0].to_owned())?,
+        };
+        Ok(status.code().unwrap_or(1))
+    }
+}
+
+#[derive(Clone)]
+pub struct Updates<P = Real> {
+    pub programs: P,
+    /// Of updates started from the menu, and copies of those of automatic ones.
+    pub logs: PathBuf,
+    /// The folder that notes which automatic updates were reported.
+    pub state: PathBuf,
+    /// Locked during an update.
+    pub lock: PathBuf,
+    pub helper: PathBuf,
+    pub root: PathBuf,
+}
+
+impl Updates {
+    pub fn new(paths: &Paths) -> Self {
+        let runtime = env::var_os("XDG_RUNTIME_DIR").map_or_else(env::temp_dir, PathBuf::from);
+        Self {
+            programs: Real,
+            logs: paths.cache.join("updates"),
+            state: paths.state.with_file_name(""),
+            lock: runtime.join("updates-menu.lock"),
+            helper: "/usr/local/libexec/update-holds".into(),
+            root: paths.root.clone(),
+        }
+    }
+}
+
+/// The `deskd` command, also for the daemon, which is another program next to it.
+pub fn deskd() -> Result<String> {
+    let path = env::current_exe()?.with_file_name("deskd");
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::cell::RefCell;
+    use std::fs;
+    use std::io::Write;
+
+    use super::*;
+
+    /// Answers with the first entry whose words are part of the command.
+    #[derive(Default)]
+    pub struct Fake {
+        pub outputs: RefCell<Vec<(&'static str, String)>>,
+        pub statuses: RefCell<Vec<(&'static str, i32)>>,
+        /// What ran, without what was only read.
+        pub ran: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn find<T: Clone>(entries: &RefCell<Vec<(&str, T)>>, words: &[&str]) -> Option<T> {
+            let line = words.join(" ");
+            let entries = entries.borrow();
+            let found = entries.iter().find(|(part, _)| line.contains(part));
+            found.map(|(_, value)| value.clone())
+        }
+
+        pub fn say(&self, command: &'static str, text: &str) {
+            self.outputs.borrow_mut().push((command, text.to_owned()));
+        }
+
+        /// The notifications, each as its last words.
+        pub fn notes(&self) -> Vec<String> {
+            let ran = self.ran.borrow();
+            let notes = ran.iter().filter_map(|line| {
+                line.strip_prefix("notify-send -a updates -u ")
+                    .or_else(|| line.split_once(" run update-click ").map(|(_, rest)| rest))
+            });
+            notes.map(str::to_owned).collect()
+        }
+    }
+
+    impl Programs for Fake {
+        fn output(&self, words: &[&str], _: &[i32]) -> Option<String> {
+            Self::find(&self.outputs, words)
+        }
+
+        fn status(&self, words: &[&str], log: Option<&Path>) -> Result<i32> {
+            self.ran.borrow_mut().push(words.join(" "));
+            if let (Some(log), Some(text)) = (log, Self::find(&self.outputs, words)) {
+                let mut file = OpenOptions::new().append(true).create(true).open(log)?;
+                file.write_all(text.as_bytes())?;
+            }
+            Ok(Self::find(&self.statuses, words).unwrap_or(0))
+        }
+    }
+
+    pub fn updates() -> (tempfile::TempDir, Updates<Fake>) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        let updates = Updates {
+            programs: Fake::default(),
+            logs: path.join("logs"),
+            state: path.join("state"),
+            lock: path.join("lock"),
+            helper: "/bin/true".into(),
+            root: path.join("root"),
+        };
+        fs::create_dir(&updates.logs).unwrap();
+        updates
+            .programs
+            .say("GetServerInformation", "ssss \"swaync\"");
+        (folder, updates)
+    }
+
+    #[test]
+    fn a_missing_program_is_127() {
+        assert_eq!(Real.status(&["/no/such"], None).unwrap(), 127);
+        assert_eq!(Real.output(&["/no/such"], &[0]), None);
+        assert_eq!(Real.output(&["sh", "-c", "echo x; exit 100"], &[0]), None);
+        let text = Real.output(&["sh", "-c", "echo x; exit 100"], &[0, 100]);
+        assert_eq!(text.as_deref(), Some("x\n"));
+    }
+}

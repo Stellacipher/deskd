@@ -65,6 +65,12 @@ pub trait Menu: 'static {
     fn beside(&self, _row: &Row, _arrow: Arrow) -> Option<String> {
         None
     }
+    /// The user moved to a row, with the arrow keys or a click.
+    fn moved_to(&self, _row: &Row) {}
+    /// The menu was opened for something that may not be a row. Returns whether it was.
+    fn opened_for(&self, _what: &str) -> bool {
+        false
+    }
     /// The mouse wheel turned down (1) or up (-1) anywhere on the screen.
     fn wheel(&self, _by: i32) {}
     /// Size what isn't sized by styles. Called with each new look, and before the menu
@@ -375,8 +381,16 @@ impl Card {
     }
 
     pub(crate) fn fit(&self, look: &Look, space: i32) {
-        for list in &*self.shared.lists.borrow() {
+        let lists = self.shared.lists.borrow();
+        for list in &*lists {
             list.fit(look, space);
+        }
+        // What is around the lists can need more than the rest of the screen.
+        let (_, height, ..) = self.content.measure(gtk4::Orientation::Vertical, -1);
+        if height > space
+            && let Some(last) = lists.last()
+        {
+            last.shrink(height - space);
         }
     }
 
