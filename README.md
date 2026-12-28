@@ -156,7 +156,7 @@ command = "gedit"
 - `cargo test --workspace`, and `scripts/test-headless.sh` for the tests that need a
   display (needs `weston`).
 - `cargo clippy --workspace --all-targets -- -D warnings`
-- `scripts/measure.py` compares with the Python popups, while those still exist.
+- `scripts/measure.py` measures the start, the memory and how fast each menu opens.
 
 To add a menu: write a crate with a type that implements `deskd_ui::menu::Menu`, and
 name it in `crates/deskd/src/menus/registry.rs`.

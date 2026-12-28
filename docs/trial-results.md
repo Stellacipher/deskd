@@ -1,7 +1,8 @@
 # Trial results
 
 Measured on 2026-12-28 in the Claude VM (Hyprland 0.57.2, GTK 4.24, no 3D
-acceleration) with `scripts/measure.py`. Memory is PSS. "Used" is after opening the
+acceleration) with `scripts/measure.py`, which compared both versions then (commit
+96bc8cd). It only measures deskd now. Memory is PSS. "Used" is after opening the
 menu 20 times. Times are medians: 5 starts, 19 openings after the first.
 
 | | MB idle | MB used | ms start | ms first opening | ms opening |
@@ -31,7 +32,7 @@ build takes about a minute.
 
 ## To try on the real machine
 
-- `scripts/measure.py`, then `GSK_RENDERER=cairo scripts/measure.py`.
+- `scripts/measure.py`.
 - How the menu feels, with mouse clicks and held keys, and how the slide looks with Cairo.
 - Whether the trackpad is found: its four rows should show, and changes should apply.
 - Logging in: `systemctl --user status deskd` should be active without help.
