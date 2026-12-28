@@ -179,7 +179,9 @@ mod tests {
         let old = paths.user_config.join("waybar/appearance.conf");
         let text = format!("{WRITTEN_BY_DESKD} for the Python popups.\ntext_size\t20\n");
         config::write_atomic(&old, &text).unwrap();
-        assert!(import(&paths).unwrap().is_empty());
-        assert!(!Look::file(&paths).exists());
+        // The theme in use is still taken over.
+        import(&paths).unwrap();
+        let look = fs::read_to_string(Look::file(&paths)).unwrap();
+        assert_eq!(look, "theme = \"nord\"\n");
     }
 }
