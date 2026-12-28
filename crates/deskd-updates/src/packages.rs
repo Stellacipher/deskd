@@ -141,6 +141,17 @@ pub fn plan(packages: &[Package], releasing: bool) -> Vec<Step> {
 /// Names or refs, with the text to show.
 type Pending = BTreeMap<String, String>;
 
+/// Held while an update runs.
+pub(crate) struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Closing the file isn't enough while a program that was just being started still
+        // has it open.
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
 impl<P: Programs> Updates<P> {
     pub(crate) fn text(&self, words: &[&str]) -> Option<String> {
         self.programs.output(words, &[0])
@@ -261,10 +272,10 @@ impl<P: Programs> Updates<P> {
     }
 
     /// The lock, which lasts until it is dropped. None: an update has it.
-    pub(crate) fn lock(&self) -> io::Result<Option<File>> {
+    pub(crate) fn lock(&self) -> io::Result<Option<Lock>> {
         let file = File::create(&self.lock)?;
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(Lock(file))),
             Err(Errno::WOULDBLOCK) => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -432,8 +443,10 @@ mod tests {
             assert_eq!(updates.is_running(), running);
         }
         let (_folder, updates) = updates();
-        let lock = updates.lock().unwrap();
+        let lock = updates.lock().unwrap().unwrap();
         assert!(updates.is_running());
+        // A program that another thread starts just now has the file open too for a moment.
+        let _copy = lock.0.try_clone().unwrap();
         drop(lock);
         assert!(!updates.is_running());
     }
