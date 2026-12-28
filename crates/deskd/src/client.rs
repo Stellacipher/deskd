@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use deskd_ui::gio::{self, prelude::*};
-use deskd_ui::glib::{self, prelude::*};
+use deskd_ui::glib;
 
 use crate::{daemon, registry};
 

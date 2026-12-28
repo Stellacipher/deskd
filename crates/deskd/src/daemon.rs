@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
 use deskd_ui::gio::{self, prelude::*};
-use deskd_ui::glib::{self, prelude::*};
+use deskd_ui::glib;
 use deskd_ui::menu::Context;
 use deskd_ui::{Host, gtk4, reload};
 

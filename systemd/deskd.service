@@ -2,6 +2,9 @@
 Description=Desktop menus
 PartOf=graphical-session.target
 After=graphical-session.target
+# At login it can start before the display is ready, so keep trying for a while.
+StartLimitIntervalSec=120
+StartLimitBurst=60
 
 [Service]
 ExecStart=%h/.cargo/bin/deskd daemon

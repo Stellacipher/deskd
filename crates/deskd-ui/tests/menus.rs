@@ -360,6 +360,40 @@ fn back_goes_home(test: &Test) {
     assert_eq!(test.host.current(), None);
 }
 
+/// Send a click to a widget's own click handler, at a place inside the widget.
+fn click(widget: &impl IsA<gtk::Widget>, signal: &str, presses: i32, x: f64, y: f64) {
+    let controllers = widget.observe_controllers();
+    let gesture = (0..controllers.n_items())
+        .filter_map(|i| controllers.item(i).and_downcast::<gtk::GestureClick>())
+        .next()
+        .unwrap();
+    gesture.emit_by_name::<()>(signal, &[&presses, &x, &y]);
+}
+
+fn only_a_click_beside_the_card_closes(test: &Test) {
+    let window = test.host.window("sample").unwrap();
+    let card = test.card().compute_bounds(&window).unwrap();
+    let (x, y) = (f64::from(card.x()), f64::from(card.y()));
+    click(&window, "pressed", 1, x + 5.0, y + 5.0);
+    assert_eq!(test.host.current(), Some("sample"));
+    click(&window, "pressed", 1, x - 5.0, y + 5.0);
+    assert_eq!(test.host.current(), None);
+}
+
+fn a_double_click_does_not_confirm(test: &Test) {
+    let label = find(&test.card(), &|w| {
+        w.downcast_ref::<gtk::Label>()
+            .is_some_and(|label| label.text().starts_with("Reset all"))
+    });
+    let row = label.unwrap().parent().unwrap();
+    click(&row, "released", 1, 1.0, 1.0);
+    click(&row, "released", 2, 1.0, 1.0);
+    assert_eq!(test.selected(), "reset");
+    assert!(test.log().is_empty());
+    click(&row, "released", 1, 1.0, 1.0);
+    assert_eq!(test.log(), ["reset done"]);
+}
+
 fn colors_come_from_the_palette(test: &Test) {
     let selected = || find(&test.card(), &|w| w.has_css_class("selected")).unwrap();
     assert_eq!(pixel(&selected()), [0x10, 0x20, 0x30]);
@@ -417,6 +451,8 @@ fn menus() {
         disabled_rows_ignore_their_letter,
         toggling_opens_and_closes_one_window,
         back_goes_home,
+        only_a_click_beside_the_card_closes,
+        a_double_click_does_not_confirm,
         colors_come_from_the_palette,
         card_fits_at_every_text_size,
     );
