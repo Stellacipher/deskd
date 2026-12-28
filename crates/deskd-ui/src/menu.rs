@@ -109,34 +109,22 @@ pub struct Context {
     pub paths: Paths,
     pub hypr: Option<Hypr>,
     notify: Notify,
-    elsewhere: Rc<dyn Fn(&str)>,
     host: Rc<RefCell<Weak<Host>>>,
 }
 
 impl Context {
-    /// `notify` shows a title and a text. `elsewhere` opens a menu that isn't here, given
-    /// as the menus that lead to it and its name: `control/settings/audio`.
-    pub fn new(
-        paths: Paths,
-        hypr: Option<Hypr>,
-        notify: impl Fn(&str, &str) + 'static,
-        elsewhere: impl Fn(&str) + 'static,
-    ) -> Self {
+    /// `notify` shows a title and a text.
+    pub fn new(paths: Paths, hypr: Option<Hypr>, notify: impl Fn(&str, &str) + 'static) -> Self {
         Self {
             paths,
             hypr,
             notify: Rc::new(notify),
-            elsewhere: Rc::new(elsewhere),
             host: Rc::default(),
         }
     }
 
     pub fn notify(&self, title: &str, text: &str) {
         (self.notify)(title, text);
-    }
-
-    pub(crate) fn open_elsewhere(&self, path: &str) {
-        (self.elsewhere)(path);
     }
 
     pub(crate) fn set_host(&self, host: &Rc<Host>) {

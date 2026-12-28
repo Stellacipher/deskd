@@ -8,8 +8,11 @@ use deskd_core::look::{Animation, Look};
 use deskd_core::paths::Paths;
 
 use crate::files::shorten;
-use crate::follow::WRITTEN_BY_DESKD;
 use crate::theme;
+
+/// How a copy starts that deskd once wrote for the old menus. It isn't the user's choice,
+/// so it isn't imported.
+const WRITTEN_BY_DESKD: &str = "# Written by deskd";
 
 /// Import what isn't in the TOML files yet. Returns what was imported.
 pub fn import(paths: &Paths) -> Result<Vec<&'static str>> {

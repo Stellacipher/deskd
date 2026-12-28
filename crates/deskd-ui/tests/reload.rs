@@ -77,12 +77,9 @@ fn reloading() {
     };
     let notes = Rc::new(RefCell::new(Vec::<String>::new()));
     let log = notes.clone();
-    let context = Context::new(
-        paths,
-        None,
-        move |_, text| log.borrow_mut().push(text.to_owned()),
-        |_| {},
-    );
+    let context = Context::new(paths, None, move |_, text| {
+        log.borrow_mut().push(text.to_owned())
+    });
     let host = Host::new(context);
     host.add::<Sample>();
     let _watch = reload::watch(&host).unwrap();

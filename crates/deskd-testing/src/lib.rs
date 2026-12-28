@@ -84,7 +84,6 @@ pub struct Desk {
     pub host: Rc<Host>,
     pub compositor: Compositor,
     notes: Rc<RefCell<Vec<String>>>,
-    elsewhere: Rc<RefCell<Vec<String>>>,
 }
 
 impl Desk {
@@ -131,14 +130,10 @@ impl Desk {
         let compositor = Compositor::default();
         let hypr = compositor.listen(&home);
         let notes = Rc::new(RefCell::new(Vec::new()));
-        let elsewhere = Rc::new(RefCell::new(Vec::new()));
-        let (noted, went) = (notes.clone(), elsewhere.clone());
-        let context = Context::new(
-            paths.clone(),
-            Some(hypr),
-            move |title, text| noted.borrow_mut().push(format!("{title}: {text}")),
-            move |path| went.borrow_mut().push(path.to_owned()),
-        );
+        let noted = notes.clone();
+        let context = Context::new(paths.clone(), Some(hypr), move |title, text| {
+            noted.borrow_mut().push(format!("{title}: {text}"))
+        });
         Self {
             host: Host::new(context.clone()),
             folder,
@@ -146,7 +141,6 @@ impl Desk {
             context,
             compositor,
             notes,
-            elsewhere,
         }
     }
 
@@ -187,11 +181,6 @@ impl Desk {
 
     pub fn notes(&self) -> Vec<String> {
         self.notes.take()
-    }
-
-    /// The menus of other programs that were opened.
-    pub fn elsewhere(&self) -> Vec<String> {
-        self.elsewhere.take()
     }
 
     pub fn add<M: Menu>(&self) {

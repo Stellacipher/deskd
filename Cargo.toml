@@ -25,6 +25,8 @@ deskd-testing = { path = "crates/deskd-testing" }
 deskd-ui = { path = "crates/deskd-ui" }
 deskd-updates = { path = "crates/deskd-updates" }
 deskd-bluetooth = { path = "crates/deskd-bluetooth" }
+deskd-clamav = { path = "crates/deskd-clamav" }
+deskd-disk = { path = "crates/deskd-disk" }
 deskd-wifi = { path = "crates/deskd-wifi" }
 deskd-weather = { path = "crates/deskd-weather" }
 

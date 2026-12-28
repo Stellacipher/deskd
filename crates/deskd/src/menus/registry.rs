@@ -1,17 +1,20 @@
 //! The one list of menus. To add one, write its crate and name it here.
 
 use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 
 use anyhow::Result;
 use deskd_audio::SoundMenu;
 use deskd_bluetooth::BluetoothMenu;
 use deskd_calendar::CalendarMenu;
+use deskd_clamav::ClamavMenu;
 use deskd_control::{ControlMenu, SettingsMenu};
 use deskd_core::config::{self, Change, ConfigError};
 use deskd_core::hypr::Hypr;
 use deskd_core::paths::Paths;
 use deskd_core::settings::Settings;
+use deskd_disk::DiskMenu;
 use deskd_display::DisplayMenu;
 use deskd_keybinds::KeybindsMenu;
 use deskd_look::{AppearanceMenu, ThemeMenu, WallpaperMenu};
@@ -45,21 +48,24 @@ fn menus() -> Vec<Registered> {
         registered::<UsageMenu>(),
         registered::<UpdatesMenu>(),
         registered::<WifiMenu>(),
+        registered::<DiskMenu>(),
+        registered::<ClamavMenu>(),
         registered::<BluetoothMenu>(),
     ]
 }
 
 struct Registered {
+    name: &'static str,
     add: fn(&Rc<Host>),
-    check: fn(&Paths) -> Result<(), ConfigError>,
+    /// Reads its settings file.
+    check: fn(&Path) -> Result<(), ConfigError>,
 }
 
 fn registered<M: Menu>() -> Registered {
     Registered {
+        name: M::NAME,
         add: |host| host.add::<M>(),
-        check: |paths| {
-            config::load::<M::Config>(&paths.config.join(format!("{}.toml", M::NAME))).map(|_| ())
-        },
+        check: |file| config::load::<M::Config>(file).map(|_| ()),
     }
 }
 
@@ -109,6 +115,22 @@ pub fn check(paths: &Paths) -> Vec<ConfigError> {
         .into_iter()
         .chain(look)
         .chain(themes)
-        .chain(menus().iter().filter_map(|menu| (menu.check)(paths).err()))
+        .chain(menus().iter().filter_map(|menu| {
+            let file = paths.config.join(format!("{}.toml", menu.name));
+            (menu.check)(&file).err()
+        }))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_link_leads_to_a_menu() {
+        let names: Vec<&str> = menus().iter().map(|menu| menu.name).collect();
+        for name in deskd_control::linked() {
+            assert!(names.contains(&name), "{name}");
+        }
+    }
 }

@@ -388,18 +388,20 @@ impl Host {
         found
     }
 
-    /// Open a menu, which may be another program's, from the open one.
+    /// Open a menu from the open one.
     pub(crate) fn go_to(self: &Rc<Self>, name: &str) {
         let mut path = self.parents.borrow().clone();
         path.extend(self.current().map(str::to_owned));
         path.push(name.to_owned());
-        self.open_anywhere(&path.join("/"));
+        self.open_or_tell(&path.join("/"));
     }
 
-    fn open_anywhere(self: &Rc<Self>, path: &str) {
+    fn open_or_tell(self: &Rc<Self>, path: &str) {
         if !self.open(path) {
             self.close();
-            self.context.open_elsewhere(path);
+            let name = path.rsplit('/').next().unwrap_or(path);
+            self.context
+                .notify("deskd", &format!("There is no menu \"{name}\""));
         }
     }
 
@@ -409,7 +411,7 @@ impl Host {
         if path.is_empty() {
             path.push(HOME.to_owned());
         }
-        self.open_anywhere(&path.join("/"));
+        self.open_or_tell(&path.join("/"));
         if let Some(from) = from {
             self.select_key(from);
         }
@@ -460,8 +462,7 @@ impl Host {
         menu.menu.closed();
     }
 
-    /// Close when another menu opens, so they never overlap. rofi and the Python
-    /// popups take the keyboard too.
+    /// Close when another menu opens, so they never overlap: rofi takes the keyboard too.
     fn watch_layers(self: &Rc<Self>) {
         let Some(Ok(events)) = self.context.hypr.as_ref().map(|hypr| hypr.events()) else {
             return;
@@ -741,8 +742,7 @@ async fn other_menu_opens(events: UnixStream) -> Result<bool, glib::Error> {
 }
 
 fn is_other_menu(event: &[u8]) -> bool {
-    // The Python popups use the library's default name, and deskd's have their own.
-    matches!(event, b"openlayer>>rofi" | b"openlayer>>gtk4-layer-shell")
+    event == b"openlayer>>rofi"
 }
 
 /// Close an open rofi menu, as `rofi -replace` does.
@@ -783,7 +783,6 @@ mod tests {
     #[test]
     fn notices_other_menus() {
         assert!(after(b"openlayer>>waybar\nopenlayer>>rofi\n"));
-        assert!(after(b"openlayer>>gtk4-layer-shell\n"));
         assert!(!after(
             b"openlayer>>deskd\nopenlayer>>waybar\ncloselayer>>rofi\n"
         ));

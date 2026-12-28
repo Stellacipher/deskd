@@ -19,8 +19,6 @@ use crate::registry;
 
 /// Held on the session bus, so that only one daemon runs.
 const ID: &str = "org.jakestarr.deskd";
-/// The Python popups, until their menus have moved here.
-const PYTHON: (&str, &str) = ("org.jakestarr.barpopups", "/org/jakestarr/barpopups");
 
 thread_local! {
     /// Set on the main thread, the only one that may use GTK.
@@ -33,17 +31,9 @@ pub fn run(paths: Paths) -> Result<()> {
     let kept = RefCell::new(None);
     app.connect_startup(move |app| {
         let bus = app.dbus_connection();
-        let (notifier, elsewhere) = (bus.clone(), bus);
-        let context = Context::new(
-            paths.clone(),
-            Hypr::from_env(),
-            move |title, text| notify(notifier.as_ref(), title, text),
-            move |path| {
-                if let Some(bus) = &elsewhere {
-                    open_python(bus, path);
-                }
-            },
-        );
+        let context = Context::new(paths.clone(), Hypr::from_env(), move |title, text| {
+            notify(bus.as_ref(), title, text)
+        });
         // What came with an update, or was never imported.
         if let Err(error) = registry::import(&paths) {
             context.notify("Old settings not imported", &format!("{error:#}"));
@@ -102,33 +92,6 @@ fn handle(host: &Rc<Host>, request: &str) -> String {
         "there is no menu \"{menu}\"; the menus are: {}",
         host.names().join(", ")
     )
-}
-
-/// Open one of the Python popups, given with the menus that lead to it. Doesn't wait.
-fn open_python(bus: &gio::DBusConnection, menu: &str) {
-    let parameters =
-        glib::Variant::array_from_iter::<glib::Variant>([menu.to_variant().to_variant()]);
-    let platform = glib::VariantDict::new(None).end();
-    bus.call(
-        Some(PYTHON.0),
-        PYTHON.1,
-        "org.gtk.Actions",
-        "Activate",
-        Some(&glib::Variant::tuple_from_iter([
-            "open".to_variant(),
-            parameters,
-            platform,
-        ])),
-        None,
-        gio::DBusCallFlags::NO_AUTO_START,
-        2000,
-        gio::Cancellable::NONE,
-        |result| {
-            if let Err(error) = result {
-                eprintln!("the settings menu didn't open: {error}");
-            }
-        },
-    );
 }
 
 fn notify(bus: Option<&gio::DBusConnection>, title: &str, text: &str) {

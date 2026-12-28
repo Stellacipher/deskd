@@ -163,9 +163,25 @@ enum Job {
         body: String,
         details: String,
     },
+    /// Scan for viruses in this terminal; for the menu
+    #[command(hide = true)]
+    ClamavScan {
+        #[command(subcommand)]
+        target: Scan,
+    },
+    /// Update the virus database; for the menu
+    #[command(hide = true)]
+    ClamavUpdate,
     /// Try a change of the displays, and undo it unless "keep" is typed; for the menu
     #[command(hide = true)]
     DisplayTrial { trial: String },
+}
+
+#[derive(Subcommand)]
+enum Scan {
+    Home,
+    System,
+    Path { path: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -243,6 +259,15 @@ fn run_job(job: Job) -> Result<()> {
             body,
             details,
         } => deskd_updates::show_and_wait(&urgency, &title, &body, &details),
+        Job::ClamavScan { target } => deskd_clamav::scan(
+            &paths,
+            &match target {
+                Scan::Home => deskd_clamav::Target::Home,
+                Scan::System => deskd_clamav::Target::System,
+                Scan::Path { path } => deskd_clamav::Target::Path(path),
+            },
+        ),
+        Job::ClamavUpdate => deskd_clamav::update(),
         Job::DisplayTrial { trial } => deskd_display::run_trial(&paths, &trial),
     }
 }

@@ -33,6 +33,8 @@ deskd-system  = { workspace = true }
 deskd-ui      = { workspace = true }
 deskd-updates = { workspace = true }
 deskd-bluetooth = { workspace = true }
+deskd-clamav = { workspace = true }
+deskd-disk = { workspace = true }
 deskd-wifi    = { workspace = true }
 deskd-weather = { workspace = true }
 

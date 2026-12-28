@@ -28,7 +28,11 @@ fn control_panel_and_settings() {
     desk.type_text("virus");
     assert!(desk.selected().ends_with("ClamAV"));
     desk.enter();
-    assert!(desk.compositor.commands()[0].contains(".config/rofi/menus/clamav.sh'"));
+    assert_eq!(
+        desk.notes(),
+        ["deskd: There is no menu \"clamav\""],
+        "not in this test"
+    );
     desk.open("control");
     desk.type_text("xyz");
     assert!(desk.shows("Nothing found"));
@@ -40,14 +44,14 @@ fn control_panel_and_settings() {
     desk.enter();
     assert_eq!(desk.log(), ["swaync-client -t -sw"]);
 
-    // Settings, a menu of another program from it, and Back.
+    // Settings, a menu from it that isn't in this test, and Back.
     desk.open("control");
     desk.type_text("sett");
     desk.enter();
     assert_eq!(desk.host.current(), Some("settings"));
     desk.go_to("Sound");
     desk.enter();
-    assert_eq!(desk.elsewhere(), ["control/settings/audio"]);
+    assert_eq!(desk.notes(), ["deskd: There is no menu \"audio\""]);
     assert!(desk.host.open_at("control/settings", "audio"));
     assert!(desk.selected().ends_with("Sound"));
     desk.go_to("Back");

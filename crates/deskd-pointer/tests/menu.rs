@@ -66,12 +66,9 @@ impl Test {
         let notes = Rc::new(RefCell::new(Vec::new()));
         let log = notes.clone();
         let hypr = hyprland(&folder);
-        let context = Context::new(
-            paths,
-            Some(hypr),
-            move |_, text| log.borrow_mut().push(text.to_owned()),
-            |_| {},
-        );
+        let context = Context::new(paths, Some(hypr), move |_, text| {
+            log.borrow_mut().push(text.to_owned())
+        });
         let test = Self {
             folder,
             host: Host::new(context),

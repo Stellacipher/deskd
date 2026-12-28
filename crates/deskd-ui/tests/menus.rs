@@ -152,7 +152,7 @@ impl Menu for Finder {
                     context.go_to("sample");
                 }
                 if number == 4 {
-                    context.go_to("python");
+                    context.go_to("nowhere");
                 }
             };
             let words = if number % 2 == 0 { "even" } else { "odd" };
@@ -196,8 +196,8 @@ struct Test {
     host: Rc<Host>,
     menu: Rc<Sample>,
     folder: tempfile::TempDir,
-    /// What was opened of other programs' menus.
-    elsewhere: Rc<RefCell<Vec<String>>>,
+    /// The notifications that were shown.
+    notes: Rc<RefCell<Vec<String>>>,
 }
 
 impl Test {
@@ -213,14 +213,11 @@ impl Test {
             home: folder.path().join("home"),
         };
         palette(&folder, "#102030");
-        let elsewhere = Rc::new(RefCell::new(Vec::new()));
-        let went = elsewhere.clone();
-        let context = Context::new(
-            test(&folder),
-            None,
-            |title, text| panic!("unexpected notification: {title}: {text}"),
-            move |path| went.borrow_mut().push(path.to_owned()),
-        );
+        let notes = Rc::new(RefCell::new(Vec::new()));
+        let noted = notes.clone();
+        let context = Context::new(test(&folder), None, move |_, text| {
+            noted.borrow_mut().push(text.to_owned())
+        });
         let host = Host::new(context);
         host.add::<Sample>();
         host.add::<Finder>();
@@ -228,7 +225,7 @@ impl Test {
             host,
             menu: MENU.take().unwrap(),
             folder,
-            elsewhere,
+            notes,
         }
     }
 
@@ -461,7 +458,7 @@ fn toggling_opens_and_closes_one_window(test: &Test) {
 fn back_goes_home(test: &Test) {
     test.tap(gdk::Key::Up);
     test.tap(gdk::Key::Return);
-    assert_eq!(test.elsewhere.take(), ["control"]);
+    assert_eq!(test.notes.take(), ["There is no menu \"control\""]);
     assert_eq!(test.host.current(), None);
 }
 
@@ -578,15 +575,15 @@ fn links_and_back(test: &Test) {
     test.context_select("row-4");
     test.tap(gdk::Key::Return);
     assert_eq!(test.host.current(), None);
-    assert_eq!(test.elsewhere.take(), ["finder/python"]);
-    // Another program says where Back leads.
+    assert_eq!(test.notes.take(), ["There is no menu \"nowhere\""]);
+    // Whoever opens a menu can say where Back leads.
     assert!(test.host.open("control/finder/sample"));
     for wanted in [Some("finder"), None] {
         test.tap(gdk::Key::Up);
         test.tap(gdk::Key::Return);
         assert_eq!(test.host.current(), wanted);
     }
-    assert_eq!(test.elsewhere.take(), ["control"]);
+    assert_eq!(test.notes.take(), ["There is no menu \"control\""]);
 }
 
 /// Send a click to a widget's own click handler, at a place inside the widget.

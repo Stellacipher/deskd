@@ -17,8 +17,6 @@ enum To {
     Menu(&'static str),
     /// A program with its arguments.
     Program(&'static [&'static str]),
-    /// A script in ~/.config.
-    Script(&'static str),
     Notifications,
 }
 
@@ -52,17 +50,12 @@ const APPS: &[&str] = &[
 const CONTROL: [Link; 6] = [
     link(To::Program(APPS), "\u{f0c9}", "Apps", "launcher programs"),
     link(
-        To::Script("rofi/menus/clamav.sh"),
+        To::Menu("clamav"),
         "\u{f132}",
         "ClamAV",
         "virus antivirus scan",
     ),
-    link(
-        To::Script("rofi/menus/disk.sh"),
-        "\u{f02ca}",
-        "Disk",
-        "storage space",
-    ),
+    link(To::Menu("disk"), "\u{f02ca}", "Disk", "storage space"),
     link(To::Notifications, "\u{f0f3}", "Notifications", ""),
     link(
         To::Menu("power"),
@@ -121,14 +114,19 @@ const SETTINGS: [Link; 10] = [
     ),
 ];
 
+/// The menus that these lead to.
+pub fn linked() -> impl Iterator<Item = &'static str> {
+    let links = CONTROL.iter().chain(&SETTINGS);
+    links.filter_map(|link| match link.to {
+        To::Menu(name) => Some(name),
+        _ => None,
+    })
+}
+
 fn follow(context: &Context, to: To) {
     match to {
         To::Menu(name) => context.go_to(name),
         To::Program(words) => context.leave_for(words),
-        To::Script(path) => {
-            let script = context.paths.user_config.join(path);
-            context.leave_for(&[&script.to_string_lossy()]);
-        }
         To::Notifications => {
             context.close();
             if let Err(error) = deskd_media::toggle_panel() {

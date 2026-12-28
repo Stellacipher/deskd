@@ -165,8 +165,10 @@ dependencies = [
  "deskd-bar",
  "deskd-bluetooth",
  "deskd-calendar",
+ "deskd-clamav",
  "deskd-control",
  "deskd-core",
+ "deskd-disk",
  "deskd-display",
  "deskd-keybinds",
  "deskd-look",
@@ -225,6 +227,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskd-clamav"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "jiff",
+]
+
+[[package]]
 name = "deskd-control"
 version = "0.1.0"
 dependencies = [
@@ -245,6 +258,15 @@ dependencies = [
  "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "deskd-disk"
+version = "0.1.0"
+dependencies = [
+ "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
 ]
 
 [[package]]
