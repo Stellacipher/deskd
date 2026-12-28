@@ -53,7 +53,7 @@ tap_to_click = false
 
 | Crate | Holds |
 |---|---|
-| `deskd` | Commands, the daemon, and `registry.rs`, the one list of menus |
+| `deskd` | `deskd`, the command, without GTK so that it is quick; and `deskd-menus`, the daemon, with `registry.rs`, the one list of menus |
 | `deskd-core` | Settings files, Hyprland requests, text. No GTK |
 | `deskd-ui` | Window, position, rows, keys, styles, live reload |
 | `deskd-pointer` | Mouse & trackpad: `settings.rs` without GTK, and `menu.rs` |
@@ -64,4 +64,4 @@ tap_to_click = false
 - `scripts/measure.py` compares with the Python popups.
 
 To add a menu: write a crate with a type that implements `deskd_ui::menu::Menu`, and
-name it in `registry.rs`.
+name it in `crates/deskd/src/menus/registry.rs`.

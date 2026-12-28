@@ -30,13 +30,21 @@ def pss_mb(pid):
     return int(re.search(r"^Pss:\s+(\d+)", text, re.M)[1]) / 1024
 
 
+def answers(app_id):
+    if app_id != "org.jakestarr.deskd":
+        return not subprocess.run(gdbus(app_id, "List"), capture_output=True).returncode
+    with socket.socket(socket.AF_UNIX) as deskd:
+        return not deskd.connect_ex(f"{os.environ['XDG_RUNTIME_DIR']}/deskd.sock")
+
+
 def start(command, app_id):
     """Start a daemon. Returns it and the milliseconds until it answers."""
     begin = time.monotonic()
     daemon = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    while subprocess.run(gdbus(app_id, "List"), capture_output=True).returncode:
+    while not answers(app_id):
         if daemon.poll() is not None or time.monotonic() - begin > 20:
             sys.exit(f"{command[0]} didn't start")
+        time.sleep(0.002)
     return daemon, (time.monotonic() - begin) * 1000
 
 

@@ -5,6 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+# The command. It doesn't use GTK, which takes longer to load than a menu to open.
+[[bin]]
+name = "deskd"
+path = "src/main.rs"
+
+# Everything that shows or knows the menus. Started by the command.
+[[bin]]
+name = "deskd-menus"
+path = "src/menus/main.rs"
+
 [dependencies]
 anyhow        = { workspace = true }
 clap          = { workspace = true }

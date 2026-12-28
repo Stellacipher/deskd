@@ -14,23 +14,17 @@ fn menus() -> Vec<Registered> {
 }
 
 struct Registered {
-    name: &'static str,
     add: fn(&Rc<Host>),
     check: fn(&Paths) -> Result<(), ConfigError>,
 }
 
 fn registered<M: Menu>() -> Registered {
     Registered {
-        name: M::NAME,
         add: |host| host.add::<M>(),
         check: |paths| {
             config::load::<M::Config>(&paths.config.join(format!("{}.toml", M::NAME))).map(|_| ())
         },
     }
-}
-
-pub fn names() -> Vec<&'static str> {
-    menus().iter().map(|menu| menu.name).collect()
 }
 
 pub fn register(host: &Rc<Host>) {

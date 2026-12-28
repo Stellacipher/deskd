@@ -110,6 +110,11 @@ A sketch; phase 1 settles the details. Each crate has a `register` function, and
 
 ## Commands
 
+Since the trial, `deskd` is a small command without GTK, because loading GTK took longer
+than opening a menu. It asks the daemon over a socket, `$XDG_RUNTIME_DIR/deskd.sock`, and
+starts `deskd-menus` for whatever needs the menus. Both come from the `deskd` crate, and
+`deskd.service` is still the only service for the menus.
+
 - `deskd daemon`: keeps the menus ready. A systemd user service that restarts on failure.
 - `deskd toggle NAME`, `deskd open NAME`: from Waybar and the keybinds.
 - `deskd bar clock|weather|cpu|media|bell`: prints a bar field's JSON as it changes.
