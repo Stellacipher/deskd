@@ -1,0 +1,4 @@
+/* The power and battery usage menus. */
+.pw-charge { font-size: 20px; font-weight: bold; }
+.pw-usage { padding: 3px 0; font-size: 14px; }
+.pw-header { margin-top: 10px; padding-bottom: 4px; }

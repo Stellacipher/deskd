@@ -559,7 +559,9 @@ impl Host {
             return;
         }
         self.select(&menu, row.key());
-        self.activate(&menu, row);
+        if !row.has_buttons() {
+            self.activate(&menu, row);
+        }
     }
 
     /// Handle a key press. Returns whether it was used.
@@ -657,7 +659,8 @@ impl Host {
         true
     }
 
-    fn press(&self, key: Key) -> bool {
+    /// Note that a key is down. Returns whether it already was.
+    pub(crate) fn press(&self, key: Key) -> bool {
         self.held
             .borrow_mut()
             .press(key.into_glib(), Instant::now())

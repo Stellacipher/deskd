@@ -8,10 +8,12 @@ license.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 deskd-core = { workspace = true }
+deskd-ui = { workspace = true }
 jiff = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+deskd-testing = { workspace = true }
 tempfile = { workspace = true }

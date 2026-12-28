@@ -242,6 +242,7 @@ impl WallpaperMenu {
                 }
             })),
             adjust: None,
+            ..Uses::default()
         };
         Tile {
             row: Row::custom(&key(&image), None, widget, uses),

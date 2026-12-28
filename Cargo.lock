@@ -183,6 +183,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -269,6 +273,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
  "jiff",
  "rustix",
  "serde",
@@ -282,6 +288,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "deskd-core",
+ "deskd-testing",
+ "deskd-ui",
+ "rustix",
+ "tempfile",
 ]
 
 [[package]]
@@ -290,6 +300,7 @@ version = "0.1.0"
 dependencies = [
  "deskd-core",
  "deskd-ui",
+ "rustix",
  "serde_json",
  "tempfile",
 ]

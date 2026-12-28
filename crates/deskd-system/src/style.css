@@ -1,0 +1,42 @@
+/* The CPU and memory menus. */
+.sys-title { font-size: 18px; font-weight: 700; }
+.sys-total { font-size: 15px; font-weight: 600; }
+
+.sys-bar { margin: 10px 0; }
+.sys-bar trough, .sys-bar progress { min-height: 10px; border-radius: 5px; }
+.sys-core-bar trough, .sys-core-bar progress { min-height: 6px; border-radius: 3px; }
+.sys-bar trough, .sys-core-bar trough { min-width: 0; border: none; background: @surface; }
+.sys-bar progress, .sys-core-bar progress {
+  min-width: 0;
+  margin: 0; /* GTK's default is negative, which it then warns about */
+  border: none;
+  background: @blue;
+}
+.sys-bar.hot progress { background: @peach; }
+.sys-bar.critical progress { background: @red; }
+.sys-core { font-size: 11px; color: @overlay; }
+
+/* Taller than the text at every size: ROW_HEIGHT in menu.rs is the same. */
+.sys-row { min-height: 24px; padding: 0 12px; border-radius: 6px; }
+.sys-row:hover { background: alpha(@surface, 0.45); }
+.sys-row.selected { background: @surface; }
+.sys-name { font-size: 14px; }
+.sys-pid { font-size: 12px; color: @overlay; }
+.sys-value { font-size: 14px; font-weight: 600; }
+
+.sys-line { margin: 14px 0 13px 0; border-top: 1px solid @barBorder; }
+.sys-foot { margin-top: 12px; padding-top: 12px; border-top: 1px solid @barBorder; }
+button.sys-end {
+  min-height: 0;
+  padding: 5px 14px;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  background: @surface;
+  color: @text;
+  font-size: 13px;
+  font-weight: 600;
+}
+button.sys-end:hover { background: alpha(@overlay, 0.5); }
+button.sys-end.danger { background: @red; color: @base; }
+button.sys-end:disabled { background: alpha(@surface, 0.4); color: @overlay; }

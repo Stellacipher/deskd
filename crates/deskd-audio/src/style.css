@@ -1,0 +1,38 @@
+/* The sound menu. */
+.au-percent { font-weight: 600; }
+.au-empty { padding: 7px 12px; font-size: 15px; color: @overlay; }
+.muted .au-percent, .muted .au-name { color: @overlay; }
+
+button.au-mute {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  box-shadow: none;
+  background: none;
+  color: @text;
+  font-size: 16px;
+}
+button.au-mute:hover { background: alpha(@overlay, 0.35); }
+.muted button.au-mute { color: @red; }
+
+.mn-row scale { padding: 6px 0; }
+.mn-row scale trough {
+  min-height: 6px;
+  border: none;
+  border-radius: 3px;
+  background: alpha(@overlay, 0.35);
+}
+/* GTK gives the highlight a negative margin, which it then warns about. */
+.mn-row scale highlight { margin: 0; border: none; border-radius: 3px; background: @blue; }
+.mn-row scale slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: -5px;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  background: @text;
+}
+.muted scale highlight { background: @overlay; }

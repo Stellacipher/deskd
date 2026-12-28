@@ -56,6 +56,12 @@ enum Kind {
     Back,
 }
 
+impl PartialEq for Row {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// What a row that a menu built itself does.
 #[derive(Default)]
 pub struct Uses {
@@ -63,6 +69,8 @@ pub struct Uses {
     pub activate: Option<Box<dyn Fn()>>,
     /// Left (-1) and Right (1).
     pub adjust: Option<Box<dyn Fn(i32)>>,
+    /// A click only selects it, as it has buttons of its own.
+    pub has_buttons: bool,
 }
 
 struct Number {
@@ -441,6 +449,10 @@ impl Row {
     /// Whether it has an entry that a click may go to.
     pub(crate) fn takes_text(&self) -> bool {
         self.is_typing() || matches!(&self.0.kind, Kind::Entry { .. })
+    }
+
+    pub(crate) fn has_buttons(&self) -> bool {
+        matches!(&self.0.kind, Kind::Custom(uses) if uses.has_buttons)
     }
 
     /// Type into it, if it takes text.

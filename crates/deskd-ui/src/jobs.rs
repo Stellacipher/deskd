@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use gtk4::{gio, glib};
 
@@ -16,6 +17,34 @@ pub fn background<R: Send + 'static>(
             done(result);
         }
     });
+}
+
+/// Something that will happen, unless this is dropped before.
+pub struct Timer(glib::JoinHandle<()>);
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[must_use = "it stops when dropped"]
+pub fn after(time: Duration, done: impl FnOnce() + 'static) -> Timer {
+    Timer(glib::spawn_future_local(async move {
+        glib::timeout_future(time).await;
+        done();
+    }))
+}
+
+/// Do something again and again, for the first time after `time`.
+#[must_use = "it stops when dropped"]
+pub fn every(time: Duration, work: impl Fn() + 'static) -> Timer {
+    Timer(glib::spawn_future_local(async move {
+        loop {
+            glib::timeout_future(time).await;
+            work();
+        }
+    }))
 }
 
 type Work<T, R> = fn(T) -> R;

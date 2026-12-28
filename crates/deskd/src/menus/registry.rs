@@ -4,6 +4,7 @@ use std::fs;
 use std::rc::Rc;
 
 use anyhow::Result;
+use deskd_audio::SoundMenu;
 use deskd_calendar::CalendarMenu;
 use deskd_control::{ControlMenu, SettingsMenu};
 use deskd_core::config::{self, Change, ConfigError};
@@ -13,6 +14,8 @@ use deskd_core::settings::Settings;
 use deskd_look::{AppearanceMenu, ThemeMenu, WallpaperMenu};
 use deskd_pointer::PointerMenu;
 use deskd_pointer::settings::Store;
+use deskd_power::{PowerMenu, UsageMenu};
+use deskd_system::{CpuMenu, MemoryMenu};
 use deskd_ui::Host;
 use deskd_ui::look::Look;
 use deskd_ui::menu::{Context, Menu};
@@ -28,6 +31,11 @@ fn menus() -> Vec<Registered> {
         registered::<PointerMenu>(),
         registered::<CalendarMenu>(),
         registered::<WeatherMenu>(),
+        registered::<MemoryMenu>(),
+        registered::<CpuMenu>(),
+        registered::<SoundMenu>(),
+        registered::<PowerMenu>(),
+        registered::<UsageMenu>(),
     ]
 }
 

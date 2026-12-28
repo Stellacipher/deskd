@@ -1,6 +1,8 @@
 //! Drives menus in tests: a temporary home, stand-in programs and a stand-in Hyprland.
 //! These tests need a display and run in scripts/test-headless.sh.
 
+pub mod bus;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -117,6 +119,7 @@ impl Desk {
             "red",
             "green",
             "yellow",
+            "peach",
             "barBorder",
         ] {
             colors += &format!("@define-color {name} #f8f8f2;\n");

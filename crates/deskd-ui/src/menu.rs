@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 
 use crate::Host;
 use crate::edge::Along;
-use crate::list::{Height, List};
+use crate::list::{Group, Height, List};
 use crate::look::Look;
 use crate::rows::{Row, set_class, text_label};
 
@@ -192,6 +192,11 @@ impl Context {
         }
     }
 
+    /// For a menu's `key`: whether this is only the repeat of a held key.
+    pub fn is_repeat(&self, key: Key) -> bool {
+        self.host().is_some_and(|host| host.press(key.to_lower()))
+    }
+
     pub fn is_open(&self, menu: &str) -> bool {
         self.host().is_some_and(|host| host.current() == Some(menu))
     }
@@ -315,6 +320,13 @@ impl Card {
             });
             set_class(&search.label, "active", !text.is_empty());
         }
+    }
+
+    /// Add a place for rows that come and go.
+    pub fn group(&self) -> Group {
+        let group = Group::new(self.host.clone());
+        self.content.append(group.content());
+        group
     }
 
     pub fn list(&self, height: Height) -> List {

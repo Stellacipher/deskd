@@ -1,6 +1,7 @@
-//! A list of rows that scrolls once it gets too long.
+//! Rows that can change, and lists of them that scroll once they get too long.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
 use deskd_core::look::Look;
@@ -22,37 +23,23 @@ pub enum Height {
     Rows(Option<usize>),
 }
 
+/// Rows that can come and go.
 #[derive(Clone)]
-pub struct List(Rc<Inner>);
+pub struct Group(Rc<Contents>);
 
-struct Inner {
+struct Contents {
     host: Weak<Host>,
-    scroller: gtk4::ScrolledWindow,
     content: gtk4::Box,
     rows: RefCell<Vec<Row>>,
-    height: Cell<Height>,
 }
 
-impl List {
-    pub(crate) fn new(host: Weak<Host>, height: Height) -> Self {
-        let content = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        let scroller = gtk4::ScrolledWindow::builder()
-            .child(&content)
-            .focusable(false)
-            .hscrollbar_policy(gtk4::PolicyType::Never)
-            .build();
-        scroller.add_css_class("mn-list");
-        Self(Rc::new(Inner {
+impl Group {
+    pub(crate) fn new(host: Weak<Host>) -> Self {
+        Self(Rc::new(Contents {
             host,
-            scroller,
-            content,
+            content: gtk4::Box::new(gtk4::Orientation::Vertical, 0),
             rows: RefCell::default(),
-            height: Cell::new(height),
         }))
-    }
-
-    pub(crate) fn widget(&self) -> &gtk4::ScrolledWindow {
-        &self.0.scroller
     }
 
     /// The box with the rows, for menus that arrange them in another way.
@@ -65,7 +52,7 @@ impl List {
         self.adopt(row);
     }
 
-    /// Add a row that already has its place inside the list.
+    /// Add a row that already has its place inside.
     pub fn adopt(&self, row: &Row) {
         row.connect_click(self.0.host.clone());
         self.0.rows.borrow_mut().push(row.clone());
@@ -79,25 +66,85 @@ impl List {
         self.0.rows.borrow_mut().clear();
     }
 
+    /// Have exactly these rows. Those already here stay in use, such as a slider that is
+    /// being dragged.
+    pub fn set_rows(&self, rows: Vec<Row>) {
+        let content = &self.0.content;
+        let old = self.0.rows.replace(rows.clone());
+        for row in old.iter().filter(|row| !rows.contains(row)) {
+            content.remove(row.widget());
+        }
+        let mut above: Option<Row> = None;
+        for row in rows {
+            if !old.contains(&row) {
+                row.connect_click(self.0.host.clone());
+                content.append(row.widget());
+            }
+            content.reorder_child_after(row.widget(), above.as_ref().map(Row::widget));
+            above = Some(row);
+        }
+    }
+
     /// The rows that aren't hidden.
     pub fn rows(&self) -> Vec<Row> {
-        let rows = self.0.rows.borrow();
-        rows.iter()
-            .filter(|row| row.is_visible())
-            .cloned()
-            .collect()
+        let mut rows = self.all_rows();
+        rows.retain(Row::is_visible);
+        rows
     }
 
     pub fn all_rows(&self) -> Vec<Row> {
         self.0.rows.borrow().clone()
     }
+}
+
+/// A group that scrolls.
+#[derive(Clone)]
+pub struct List(Rc<Inner>);
+
+struct Inner {
+    group: Group,
+    scroller: gtk4::ScrolledWindow,
+    height: Cell<Height>,
+}
+
+impl Deref for List {
+    type Target = Group;
+
+    fn deref(&self) -> &Group {
+        &self.0.group
+    }
+}
+
+impl List {
+    pub(crate) fn new(host: Weak<Host>, height: Height) -> Self {
+        let group = Group::new(host);
+        let scroller = gtk4::ScrolledWindow::builder()
+            .child(group.content())
+            .focusable(false)
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .build();
+        scroller.add_css_class("mn-list");
+        Self(Rc::new(Inner {
+            group,
+            scroller,
+            height: Cell::new(height),
+        }))
+    }
+
+    pub(crate) fn widget(&self) -> &gtk4::ScrolledWindow {
+        &self.0.scroller
+    }
 
     /// Hide the rows that a search doesn't find.
     pub fn search(&self, text: &str) {
-        for row in &*self.0.rows.borrow() {
+        for row in &self.all_rows() {
             row.set_visible(row.matches(text));
         }
         self.to_top();
+    }
+
+    pub fn is_at_top(&self) -> bool {
+        self.0.scroller.vadjustment().value() <= 0.0
     }
 
     pub fn to_top(&self) {
@@ -113,7 +160,7 @@ impl List {
         let wanted = match self.0.height.get() {
             Height::Fixed(height) => look.px(height),
             Height::Rows(shown) => {
-                let rows = self.0.rows.borrow();
+                let rows = self.all_rows();
                 let one = rows.iter().map(|row| {
                     let measure = row.widget().measure(gtk4::Orientation::Vertical, -1);
                     measure.1 + row.widget().margin_bottom()
@@ -135,7 +182,7 @@ impl List {
 }
 
 /// Scroll until a widget shows, if it is in something that scrolls.
-pub(crate) fn scroll_to(widget: &gtk4::Widget) {
+pub fn scroll_to(widget: &gtk4::Widget) {
     let scroller = widget
         .ancestor(gtk4::ScrolledWindow::static_type())
         .and_downcast::<gtk4::ScrolledWindow>();
