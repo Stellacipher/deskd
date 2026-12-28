@@ -2,17 +2,16 @@
 # Build deskd, install it for this user, bring its settings up to date and start it.
 # Running it again updates it.
 #
-# Usage: install.sh [--system]
-#   --system  first install the packages it needs and what updates need as root, with
-#             sudo and dnf
+# It installs no packages: the README lists those it needs. What the updates menu needs as
+# root comes from install-updates.sh.
 set -euo pipefail
 
-if (($# > 1)) || [[ -n ${1:-} && $1 != --system ]]; then
-    echo "usage: $0 [--system]" >&2
+if (($#)); then
+    echo "usage: $0" >&2
     exit 2
 fi
 if ((EUID == 0)); then
-    echo "Run this as yourself, not as root. It asks for sudo if it needs it." >&2
+    echo "Run this as yourself, not as root." >&2
     exit 2
 fi
 
@@ -27,26 +26,10 @@ CARGO_BIN=$HOME/.cargo/bin # where the unit and the desktop's settings expect it
 DESKD=$CARGO_BIN/deskd
 PATH=$CARGO_BIN:$PATH      # rustup may be newer than this login
 
-if [[ ${1:-} == --system ]]; then
-    log "Packages"
-    sudo dnf install -y --skip-unavailable gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel \
-        libnotify playerctl brightnessctl wireplumber pulseaudio-utils curl
-
-    log "What the updates menu needs as root"
-    sudo install -D -m 0755 system/update-holds /usr/local/libexec/update-holds
-    sudo install -D -m 0644 system/automatic-updates.conf \
-        /etc/systemd/system/dnf5-automatic.service.d/automatic-updates.conf
-    # The menu switches automatic updates on, not this.
-    if [[ ! -e /etc/dnf/automatic.conf ]]; then
-        sudo install -D -m 0644 system/dnf-automatic.conf /etc/dnf/automatic.conf
-    fi
-    sudo systemctl daemon-reload
-fi
-
 log "What deskd needs"
 command -v cargo >/dev/null || fail "Rust is missing; install it from https://rustup.rs"
 command -v cc >/dev/null && pkg-config --exists gtk4 gtk4-layer-shell-0 ||
-    fail "A C compiler or GTK's build files are missing; run: $0 --system"
+    fail "A C compiler or GTK's build files are missing; see Packages in the README"
 missing=()
 for program in pkexec playerctl wpctl pactl brightnessctl notify-send curl setpriv; do
     command -v "$program" >/dev/null || missing+=("$program")
@@ -64,7 +47,7 @@ for app in "terminal alacritty" "launcher rofi"; do
     fi
 done
 if command -v dnf5 >/dev/null && [[ ! -x /usr/local/libexec/update-holds ]]; then
-    note "Updates can't be installed from the menu yet; run: $0 --system"
+    note "Updates can't be installed from the menu yet; run: scripts/install-updates.sh"
 fi
 
 log "Building and installing"

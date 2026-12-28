@@ -6,17 +6,30 @@ See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md) and the [tri
 ## Install
 
 ```sh
-scripts/install.sh           # with --system it first installs the packages it needs (dnf)
+scripts/install.sh
+scripts/install-updates.sh   # optional, asks for sudo
 deskd toggle control
 ```
 
 This builds deskd into `~/.cargo/bin`, installs its systemd units and starts it. Run it again
-to update. Rust has to be there already, from rustup. `--system` also installs what the
-updates menu needs as root: `/usr/local/libexec/update-holds`, and settings for
-`dnf5-automatic`, which stays off until the menu switches it on.
+to update. It installs no packages, and names what is missing. `install-updates.sh` lets the
+updates menu install and hold packages, which needs a helper that runs as root.
 
 For Hyprland deskd writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
 `~/.local/state/deskd/hypr`, which Hyprland's Lua configuration has to read.
+
+### Packages
+
+deskd needs Hyprland, Waybar, systemd, NetworkManager, BlueZ and PipeWire, Rust from
+[rustup](https://rustup.rs), and GTK 4.16 or newer. That leaves out Ubuntu before 26.04.
+Debian 13 has no package for Hyprland.
+
+| | To build | To run |
+|---|---|---|
+| Fedora | `gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel` | `polkit libnotify playerctl brightnessctl wireplumber pulseaudio-utils curl` |
+| Debian, Ubuntu | `gcc pkg-config libgtk-4-dev libgtk4-layer-shell-dev` | `pkexec libnotify-bin playerctl brightnessctl wireplumber pulseaudio-utils curl` |
+| Arch | `gcc pkgconf gtk4 gtk4-layer-shell` | `polkit libnotify playerctl brightnessctl wireplumber libpulse curl` |
+| openSUSE Tumbleweed | `gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel` | `pkexec libnotify-tools playerctl brightnessctl wireplumber pulseaudio-utils curl` |
 
 ## Menus
 
@@ -53,7 +66,7 @@ They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `wpctl`, `pactl`, `b
 `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need a terminal or a power
 profile service.
 
-These are optional, and `install.sh --system` leaves them to you: Alacritty and rofi, or others
+These are optional: Alacritty and rofi, or others
 under `[apps]` in `config.toml`; swaync for the bell and the notification panel; `clamscan` for
 virus scans; `ncdu` to see what fills a disk; and `dnf5`, `dnf5-plugin-automatic` and `flatpak`
 for updates.

@@ -73,7 +73,7 @@ impl<P: Programs> Updates<P> {
         if !as_root.is_empty() {
             let helper = self.helper.to_string_lossy();
             if access(&self.helper, Access::EXEC_OK).is_err() {
-                let problem = format!("{helper} is missing. Run scripts/install.sh --system");
+                let problem = format!("{helper} is missing. Run scripts/install-updates.sh");
                 self.notify("Updates", &problem, "critical");
                 return Ok(());
             }
@@ -251,7 +251,7 @@ mod tests {
     fn needs_its_helper() {
         let (_folder, mut updates) = updates();
         updates.helper = "/nope".into();
-        assert!(end(&updates, "install dnf aa").contains("scripts/install.sh --system"));
+        assert!(end(&updates, "install dnf aa").contains("scripts/install-updates.sh"));
         assert!(ran(&updates).is_empty());
     }
 

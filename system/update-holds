@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Root helper for the updates menu (deskd-updates). `install.sh --system` puts it in
+# Root helper for the updates menu (deskd-updates). `install-updates.sh` puts it in
 # /usr/local/libexec, and it runs through pkexec.
 #
 # Reads "ACTION SOURCE KEY" arguments in threes:
