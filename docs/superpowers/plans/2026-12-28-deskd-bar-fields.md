@@ -53,15 +53,15 @@
 
 **Produces:** `field::{Field, Printer, end_with_reader, Marker}`, `follow::lines(command) -> Follow`, `command::{output, run, osd}`, `settings::Settings`.
 
-- [ ] Failing tests: `the_clock_shows_the_time`, `the_clock_is_active_while_its_popup_is_open`, `a_field_ends_with_its_reader`, `the_helper_ends_with_the_field`
-- [ ] Implement, run, commit
+- [x] Failing tests: `the_clock_shows_the_time`, `the_clock_is_active_while_its_popup_is_open`, `a_field_ends_with_its_reader`, `the_helper_ends_with_the_field`
+- [x] Implement, run, commit
 
 ### Task 2: The other fields, the keys and the lock screen
 
 **Files:** `deskd-{weather,system,media,audio,power}/src/`, tests in each and in `deskd/tests/fields.rs`.
 
-- [ ] Failing tests: every case of `swaync-status.test.sh`, `temperatures_pick_a_class`, `usage_and_temperature_pick_a_class`, `titles_are_padded_and_shortened`, `odd_titles_stay_valid_json`, `a_failed_download_keeps_the_old_weather`, `volume_shows_what_wpctl_says`, `muting_sets_the_light`, `brightness_shows_the_percentage`
-- [ ] Implement, run, commit
+- [x] Failing tests: every case of `swaync-status.test.sh`, `temperatures_pick_a_class`, `usage_and_temperature_pick_a_class`, `titles_are_padded_and_shortened`, `odd_titles_stay_valid_json`, `a_failed_download_keeps_the_old_weather`, `volume_shows_what_wpctl_says`, `muting_sets_the_light`, `brightness_shows_the_percentage`
+- [x] Implement, run, commit
 
 ### Task 3: The bar over fullscreen windows
 
@@ -69,13 +69,13 @@
 
 **Produces:** `deskd_bar::decide(...)`, and `deskd_bar::run(hypr, off_file)` for the daemon's thread.
 
-- [ ] Failing tests for the decision: shown without fullscreen, hidden in it, shown at the top edge, hidden below the bar, kept hidden when turned off, no second signal while the first takes effect
-- [ ] Implement, run, commit
+- [x] Failing tests for the decision: shown without fullscreen, hidden in it, shown at the top edge, hidden below the bar, kept hidden when turned off, no second signal while the first takes effect
+- [x] Implement, run, commit
 
 ### Task 4: Switch over
 
 **Files, in `~/.config` on `deskd-trial`:** `waybar/config.jsonc`, `hypr/hyprland.lua`, `hypr/hyprlock.conf`, `waybar/scripts/hyprbar/{hyprbar,control_popup}.py`, `deskd/config.toml`.
 
-- [ ] Point everything at deskd, start `deskd.service` with the desktop, and take the Python pointer popup and `fullscreen-bar.py` out of use
-- [ ] Try each field, key and the fullscreen bar in the running session
-- [ ] Update the README and commit both
+- [x] Point everything at deskd, start `deskd.service` with the desktop, and take the Python pointer popup and `fullscreen-bar.py` out of use
+- [x] Try each field, key and the fullscreen bar in the running session
+- [x] Update the README and commit both

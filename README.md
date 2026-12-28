@@ -1,8 +1,10 @@
 # deskd
 
-The menus of a Hyprland desktop as one Rust program. This is a trial with one menu,
-Mouse & trackpad. See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md)
-and the [results](docs/trial-results.md).
+The menus and bar fields of a Hyprland desktop as one Rust program. It replaces a set
+of Python and Bash scripts step by step. So far it has the Mouse & trackpad menu, the
+bar fields, the volume and brightness keys, two lock screen lines and the bar over
+fullscreen windows. See the [design](docs/superpowers/specs/2026-12-28-deskd-design.md)
+and the [trial's results](docs/trial-results.md).
 
 ## Install
 
@@ -20,10 +22,30 @@ deskd toggle pointer
 `hypr/pointer.lua` has to read `~/.local/state/deskd/hypr/pointer.conf`.
 After installing a new build: `systemctl --user restart deskd`.
 
+## Commands
+
+| Command | For |
+|---|---|
+| `deskd toggle MENU`, `deskd open MENU` | Waybar and keybinds |
+| `deskd bar clock\|weather\|cpu\|media-prev\|media-play\|media-next\|media-info\|bell` | Waybar fields, with `restart-interval` |
+| `deskd volume up\|down\|mute`, `deskd mic mute`, `deskd brightness up\|down` | keys |
+| `deskd media raise`, `deskd notifications` | clicks in the bar |
+| `deskd lock weather\|now-playing` | hyprlock |
+| `deskd config check`, `deskd import` | settings |
+
+They use `playerctl`, `swaync-client`, `wpctl`, `brightnessctl`, `notify-send`, `busctl`,
+`curl` and `setpriv`.
+
 ## Settings
 
 Files in `~/.config/deskd` apply when saved. Every key is optional, and these are the
 defaults. `deskd config check` names mistakes.
+
+```toml
+# config.toml
+[weather]
+location = ""         # a city or airport code; empty: guessed from the IP address
+```
 
 ```toml
 # look.toml
@@ -57,6 +79,9 @@ tap_to_click = false
 | `deskd-core` | Settings files, Hyprland requests, text. No GTK |
 | `deskd-ui` | Window, position, rows, keys, styles, live reload |
 | `deskd-pointer` | Mouse & trackpad: `settings.rs` without GTK, and `menu.rs` |
+| `deskd-bar` | The bar over fullscreen windows, a thread of the daemon |
+| `deskd-calendar`, `deskd-weather`, `deskd-system`, `deskd-media` | Bar fields |
+| `deskd-audio`, `deskd-power` | Volume and brightness keys |
 
 - `cargo test --workspace`, and `scripts/test-headless.sh` for the tests that need a
   display (needs `weston`).

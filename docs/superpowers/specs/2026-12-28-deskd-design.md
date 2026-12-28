@@ -208,6 +208,10 @@ Until both sides are ported, Back and links cross over through D-Bus.
 5. **Background.** Bar fields, battery jobs, volume and brightness keys, lock screen lines.
 6. **Finish.** Disk and ClamAV as menus, remove the old scripts, bootstrap.sh, README.
 
+**Changed after the trial:** the bar fields, keys, lock screen lines and the bar over
+fullscreen came first. Next are the battery jobs, then phase 2, then the other menus with
+Wi-Fi and Bluetooth last. GTK keeps its default renderer.
+
 Settings are converted once, by the phase that moves them. Each phase gets its own plan.
 
 ## Testing
