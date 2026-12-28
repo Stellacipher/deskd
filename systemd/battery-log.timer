@@ -1,0 +1,12 @@
+[Unit]
+Description=Sample battery usage every minute
+ConditionPathExistsGlob=/sys/class/power_supply/BAT*
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+# The default of 1min lets runs drift to two minutes apart.
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

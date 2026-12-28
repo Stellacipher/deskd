@@ -25,6 +25,18 @@ fn power() {
         "<method name='CanHibernate'><arg type='s' direction='out'/></method>",
         move |_, _| Ok(Some((*can.borrow(),).to_variant())),
     );
+    let (flag, log) = (
+        desk.path("recording"),
+        ".local/state/battery-log/2099-01.jsonl",
+    );
+    let flag_text = flag.display();
+    desk.program(
+        "systemctl",
+        &format!(
+            "case \"$*\" in\n*is-enabled*) [ -e '{flag_text}' ] ;;\n\
+             *disable*) rm '{flag_text}' ;;\n*) [ ! -e '{flag_text}.broken' ] && touch '{flag_text}' ;;\nesac"
+        ),
+    );
     let battery = |status: &str, percent: &str| {
         let folder = "root/sys/class/power_supply/BAT0";
         desk.write(&format!("{folder}/status"), status);
@@ -45,10 +57,40 @@ fn power() {
         .map(|n| entry(3, &format!("tool-{n}")))
         .collect();
     // One older than a week.
-    let log = entry(20, "old") + &entries;
-    desk.write(".local/state/battery-log/2099-01.jsonl", log);
     desk.add::<PowerMenu>();
     desk.add::<UsageMenu>();
+
+    // Nothing is recorded until someone switches it on.
+    desk.open("power");
+    desk.wait("the state", || desk.shows("Recording is off"));
+    assert!(!flag.exists());
+    desk.open("usage");
+    desk.wait("the state", || desk.shows("Recording is off"));
+    desk.go_to("Record battery usage");
+    desk.log();
+    desk.write("recording.broken", "");
+    desk.enter();
+    desk.wait("the problem", || !desk.notes().is_empty());
+    assert!(!flag.exists());
+    std::fs::remove_file(desk.path("recording.broken")).unwrap();
+    desk.wait("the state", || !desk.is_on());
+    desk.enter();
+    desk.wait("the switch", || desk.shows("Not used on battery"));
+    assert!(desk.is_on());
+    assert!(flag.exists());
+    let calls = desk.log().join("\n");
+    let wanted = "systemctl --user enable --now battery-log.timer";
+    assert!(calls.contains(wanted), "{calls}");
+    desk.enter();
+    desk.wait("the switch", || desk.shows("Recording is off"));
+    assert!(!desk.is_on() && !flag.exists());
+    let calls = desk.log().join("\n");
+    let wanted = "systemctl --user disable --now battery-log.timer";
+    assert!(calls.contains(wanted), "{calls}");
+    desk.host.close();
+
+    // What was recorded before still shows.
+    desk.write(log, entry(20, "old") + &entries);
 
     // Without the service, its rows can't be selected.
     desk.open("power");
@@ -123,7 +165,7 @@ fn power() {
     desk.check_sizes();
     desk.tap(Key::Left);
     desk.tap(Key::Left);
-    desk.wait("the last day", || desk.shows("Not used on battery"));
+    desk.wait("the last day", || desk.shows("Recording is off"));
     desk.idle(Duration::from_millis(50));
     desk.host.close();
     desk.open("power");

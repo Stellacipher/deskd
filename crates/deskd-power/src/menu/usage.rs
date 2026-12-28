@@ -6,11 +6,13 @@ use std::rc::{Rc, Weak};
 use deskd_ui::edge::Along;
 use deskd_ui::gtk4::prelude::*;
 use deskd_ui::gtk4::{Box, Label, Orientation};
+use deskd_ui::jobs::Newest;
 use deskd_ui::list::{Height, List};
 use deskd_ui::menu::{Card, Context, Menu, NoSettings};
 use deskd_ui::rows::{Row, Uses, info_label, text_label};
 
 use super::period::{Period, Program, Usage};
+use crate::log::set_recording;
 
 const LIST_HEIGHT: f64 = 480.0;
 /// The columns after the name, and their widths in characters.
@@ -21,6 +23,9 @@ pub struct UsageMenu {
     period: Rc<Period>,
     summary: Label,
     programs: OnceCell<List>,
+    record: Row,
+    /// One change at a time, however fast someone switches.
+    recorder: Rc<Newest<bool, Result<(), String>>>,
     back: Row,
 }
 
@@ -32,7 +37,7 @@ impl Menu for UsageMenu {
 
     fn new(context: &Context, _: NoSettings) -> Rc<Self> {
         Rc::new_cyclic(|this: &Weak<Self>| {
-            let menu = this.clone();
+            let (menu, switch, switched) = (this.clone(), this.clone(), this.clone());
             Self {
                 context: context.clone(),
                 period: Period::new(&context.paths, move |usage| {
@@ -42,6 +47,19 @@ impl Menu for UsageMenu {
                 }),
                 summary: text_label(""),
                 programs: OnceCell::new(),
+                record: Row::toggle("record", "Record battery usage", move |on| {
+                    if let Some(menu) = switch.upgrade() {
+                        menu.recorder.start(on);
+                    }
+                }),
+                recorder: Newest::new(
+                    |on| set_recording(on).map_err(|error| format!("{error:#}")),
+                    move |result| {
+                        if let Some(menu) = switched.upgrade() {
+                            menu.recorded(result);
+                        }
+                    },
+                ),
                 back: Row::back(),
             }
         })
@@ -62,23 +80,37 @@ impl Menu for UsageMenu {
         let _ = self.programs.set(card.list(Height::Fixed(LIST_HEIGHT)));
         card.note("Estimated from CPU use, without screen, graphics or network")
             .add_css_class("mn-status");
+        card.add(&self.record);
         card.add(&self.back);
     }
 
     fn rows(&self) -> Vec<Row> {
         let mut rows = vec![self.period.row.clone()];
         rows.extend(self.programs.get().into_iter().flat_map(|list| list.rows()));
-        rows.push(self.back.clone());
+        rows.extend([self.record.clone(), self.back.clone()]);
+        rows.retain(Row::is_enabled);
         rows
     }
 
     fn opened(&self) {
+        self.record.set_enabled(false); // until its state is known
         self.period.read();
     }
 }
 
 impl UsageMenu {
+    /// Show what came of switching the log on or off.
+    fn recorded(&self, result: Result<(), String>) {
+        if let Err(problem) = result {
+            let title = "Couldn't switch the recording of battery usage";
+            self.context.notify(title, &problem);
+        }
+        self.period.read();
+    }
+
     fn show(&self, usage: Usage) {
+        self.record.set_on(usage.is_recording);
+        self.record.set_enabled(true);
         self.summary.set_text(&usage.summary);
         let Some(list) = self.programs.get() else {
             return;

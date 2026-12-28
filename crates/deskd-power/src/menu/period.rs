@@ -9,6 +9,7 @@ use deskd_core::text::clean;
 use deskd_ui::jobs::Newest;
 use deskd_ui::rows::Row;
 
+use crate::log::is_recording;
 use crate::log::totals::{self, Totals};
 
 const PERIODS: [(u32, &str); 3] = [(1, "Last day"), (7, "Last 7 days"), (30, "Last 30 days")];
@@ -32,14 +33,20 @@ pub struct Program {
 
 pub struct Usage {
     pub summary: String,
+    pub is_recording: bool,
     /// The one that used the most is first.
     pub programs: Vec<Program>,
 }
 
 impl Usage {
-    fn new(totals: Totals) -> Self {
+    fn new(totals: Totals, is_recording: bool) -> Self {
         if totals.samples == 0 {
-            return Self::empty("Not used on battery".into());
+            let summary = if is_recording {
+                "Not used on battery"
+            } else {
+                "Recording is off"
+            };
+            return Self::empty(summary.into(), is_recording);
         }
         let drained = totals.hours * totals.average_watts;
         let samples = f64::from(totals.samples);
@@ -66,18 +73,24 @@ impl Usage {
             "{:.1} h on battery, {:.1} W on average",
             totals.hours, totals.average_watts
         );
-        Self { summary, programs }
-    }
-
-    fn empty(summary: String) -> Self {
         Self {
             summary,
+            is_recording,
+            programs,
+        }
+    }
+
+    fn empty(summary: String, is_recording: bool) -> Self {
+        Self {
+            summary,
+            is_recording,
             programs: vec![],
         }
     }
 }
 
-type Reading = Result<Totals>;
+/// The log, and whether it goes on.
+type Reading = (Result<Totals>, bool);
 
 /// The row that chooses the period, and shows what was used in it.
 pub struct Period {
@@ -90,11 +103,13 @@ impl Period {
     /// `show` gets what was used in each period that is chosen.
     pub fn new(paths: &Paths, show: impl Fn(Usage) + 'static) -> Rc<Self> {
         let reader = Newest::new(
-            |(paths, days): (Paths, u32)| totals::of_last(&paths, days),
-            move |totals| {
+            |(paths, days): (Paths, u32)| (totals::of_last(&paths, days), is_recording()),
+            move |(totals, is_recording)| {
                 show(match totals {
-                    Ok(totals) => Usage::new(totals),
-                    Err(error) => Usage::empty(format!("Couldn't read the log: {error:#}")),
+                    Ok(totals) => Usage::new(totals, is_recording),
+                    Err(error) => {
+                        Usage::empty(format!("Couldn't read the log: {error:#}"), is_recording)
+                    }
                 });
             },
         );
@@ -136,16 +151,19 @@ mod tests {
             ..Default::default()
         };
         // Ten samples in 5 hours at 10 W, so 50 Wh in total.
-        let usage = Usage::new(Totals {
-            samples: 10,
-            hours: 5.0,
-            average_watts: 10.0,
-            programs: [
-                ("big".to_owned(), program(10, 500.0, 25.0)),
-                ("small".to_owned(), program(2, 20.0, 5.0)),
-            ]
-            .into(),
-        });
+        let usage = Usage::new(
+            Totals {
+                samples: 10,
+                hours: 5.0,
+                average_watts: 10.0,
+                programs: [
+                    ("big".to_owned(), program(10, 500.0, 25.0)),
+                    ("small".to_owned(), program(2, 20.0, 5.0)),
+                ]
+                .into(),
+            },
+            false,
+        );
         assert_eq!(usage.summary, "5.0 h on battery, 10.0 W on average");
         let program = |name: &str, wh, share, cpu, hours| Program {
             name: name.into(),
@@ -161,6 +179,8 @@ mod tests {
                 program("small", 5.0, 0.1, 10.0, 1.0)
             ]
         );
-        assert_eq!(Usage::new(Totals::default()).summary, "Not used on battery");
+        for (on, summary) in [(true, "Not used on battery"), (false, "Recording is off")] {
+            assert_eq!(Usage::new(Totals::default(), on).summary, summary);
+        }
     }
 }

@@ -263,6 +263,18 @@ impl Desk {
         texts.join(" ")
     }
 
+    /// Whether the switch in the selected row is on.
+    pub fn is_on(&self) -> bool {
+        let row = find(&self.card().expect("a menu is open"), &|widget| {
+            widget.has_css_class("selected")
+        });
+        let switch = find(&row.expect("a row is selected"), &|widget| {
+            widget.is::<gtk::Switch>()
+        });
+        let switch = switch.and_downcast::<gtk::Switch>();
+        switch.expect("the row has a switch").is_active()
+    }
+
     /// Press Down until a row with this text is selected.
     pub fn go_to(&self, text: &str) {
         let mut seen = Vec::new();
