@@ -28,7 +28,8 @@ same. For Hyprland it writes `pointer.conf`, `monitors.conf` and `keybinds.conf`
 | `display`, `pointer`, `keybinds`, `audio` | Displays, mouse and trackpad, keys, sound |
 | `wifi`, `bluetooth` | Connections, through NetworkManager and BlueZ |
 | `power`, `usage` | Battery, power profiles, suspend and so on; what used the battery |
-| `cpu`, `memory`, `disk` | What is busy or full |
+| `cpu`, `memory` | How busy or full, and the processes: type to find one, and end it |
+| `disk` | What is full |
 | `updates`, `clamav` | Packages, and scans for viruses |
 | `calendar`, `weather` | Opened from the bar |
 

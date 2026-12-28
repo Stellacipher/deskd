@@ -1,6 +1,6 @@
 //! The menu for the CPU and for the memory: how much is used, and the processes that use
 //! the most. One can be selected with a click or the arrow keys, and ended with the button
-//! or Delete.
+//! or Delete. Typing finds others.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use deskd_core::text::has_words;
 use deskd_ui::edge::Along;
 use deskd_ui::gdk::Key;
 use deskd_ui::gtk4::prelude::*;
@@ -88,6 +89,11 @@ pub struct SystemMenu<S: Subject> {
     rows: Vec<ProcessRow>,
     status: Label,
     button: Button,
+    /// All processes at the last reading, with how much they use.
+    all: RefCell<Vec<(String, Process)>>,
+    search: RefCell<String>,
+    /// Whether it says that nothing was found.
+    is_missing: Cell<bool>,
     /// The process in each filled row.
     shown: RefCell<Vec<Process>>,
     selected: RefCell<Option<Process>>,
@@ -123,6 +129,9 @@ impl<S: Subject> Menu for SystemMenu<S> {
             rows: (0..ROWS).map(|_| ProcessRow::new()).collect(),
             status: detail(),
             button,
+            all: RefCell::default(),
+            search: RefCell::default(),
+            is_missing: Cell::default(),
             shown: RefCell::default(),
             selected: RefCell::default(),
             selected_name: RefCell::default(),
@@ -149,6 +158,7 @@ impl<S: Subject> Menu for SystemMenu<S> {
         let line = Box::new(Orientation::Vertical, 0);
         line.add_css_class("sys-line");
         card.append(&line);
+        card.search();
         let list = card.list(Height::Fixed(ROW_HEIGHT * SHOWN_ROWS));
         for (number, row) in self.rows.iter().enumerate() {
             let click = GestureClick::new();
@@ -189,6 +199,8 @@ impl<S: Subject> Menu for SystemMenu<S> {
         self.pointer.set(None);
         self.pointer_on_list.set(false);
         self.shown.take();
+        self.all.take();
+        self.search.take();
         if let Some(list) = &*self.list.borrow() {
             list.to_top();
         }
@@ -209,6 +221,27 @@ impl<S: Subject> Menu for SystemMenu<S> {
     fn closed(&self) {
         self.updates.take();
         self.set_stage(Stage::Idle); // so that nothing happens while it is closed
+    }
+
+    fn searched(&self, text: &str) {
+        if *self.search.borrow() == text {
+            return; // as the menu opens
+        }
+        self.search.replace(text.to_owned());
+        let selected = self.selected.borrow().clone();
+        // One that isn't listed must not be ended by mistake.
+        if selected.is_none_or(|selected| !self.is_wanted(&selected)) {
+            self.select(None, HINT);
+        }
+        if let Some(list) = &*self.list.borrow() {
+            list.to_top();
+        }
+        self.shown.take();
+        self.show_processes();
+        if self.shown.borrow().is_empty() && !self.all.borrow().is_empty() {
+            self.select(None, "Nothing found");
+            self.is_missing.set(true);
+        }
     }
 
     fn key(&self, _: Option<&Row>, key: Key) -> bool {
@@ -271,11 +304,13 @@ impl<S: Subject> SystemMenu<S> {
         self.bar.set_fraction(percent / 100.0);
         set_class(&self.bar, "hot", (80.0..92.0).contains(&percent));
         set_class(&self.bar, "critical", percent >= 92.0);
-        self.show_processes(reading.processes);
+        self.all.replace(reading.processes);
+        self.show_processes();
     }
 
     /// The list keeps its order while it is in use, and what ended in it is dimmed.
-    fn show_processes(&self, now: Vec<(String, Process)>) {
+    fn show_processes(&self) {
+        let now = self.all.borrow();
         let shown = self.shown.take();
         let rows: Vec<(Option<String>, Process)> = if self.is_in_use() && !shown.is_empty() {
             let amount = |old: &Process| now.iter().find(|(_, process)| process.is_same(old));
@@ -284,8 +319,9 @@ impl<S: Subject> SystemMenu<S> {
                 .map(|old| (amount(&old).map(|(amount, _)| amount.clone()), old))
                 .collect()
         } else {
-            let now = now.into_iter().take(ROWS);
-            now.map(|(amount, process)| (Some(amount), process))
+            let now = now.iter().filter(|(_, process)| self.is_wanted(process));
+            now.take(ROWS)
+                .map(|(amount, process)| (Some(amount.clone()), process.clone()))
                 .collect()
         };
         for (number, row) in self.rows.iter().enumerate() {
@@ -302,7 +338,17 @@ impl<S: Subject> SystemMenu<S> {
         }
         let rows = rows.into_iter().map(|(_, process)| process);
         self.shown.replace(rows.collect());
+        if self.is_missing.get() && !self.shown.borrow().is_empty() {
+            self.select(None, HINT); // it has started since
+        }
         self.mark_selected();
+    }
+
+    /// Whether the search is for this process, by its name or number.
+    fn is_wanted(&self, process: &Process) -> bool {
+        let search = self.search.borrow();
+        let text = || format!("{} {}", process_label(&self.root, process), process.pid);
+        search.is_empty() || has_words(&text(), &search)
     }
 
     fn is_in_use(&self) -> bool {
@@ -355,6 +401,7 @@ impl<S: Subject> SystemMenu<S> {
             text += &format!(": {blocker}");
         }
         self.status.set_text(&text);
+        self.is_missing.set(false);
         self.can_end.set(process.is_some() && blocker.is_none());
         self.selected.replace(process);
         self.set_stage(Stage::Idle);

@@ -1,5 +1,5 @@
 use std::os::unix::process::ExitStatusExt;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use deskd_system::{CpuMenu, MemoryMenu};
@@ -111,4 +111,73 @@ fn system() {
     hog.0.wait().unwrap();
     desk.wait("the note", || desk.shows("hog.py (python3) has exited"));
     desk.check_sizes();
+
+    // Typing finds any process, also one that uses too little to be listed.
+    desk.write("needle.sh", "read line\n");
+    let mut needle = Started(
+        Command::new("bash")
+            .arg(desk.path("needle.sh"))
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let pid = needle.0.id().to_string();
+    let rows = || {
+        let count = std::cell::Cell::new(0);
+        find(&desk.card().unwrap(), &|widget| {
+            let is_shown = widget.has_css_class("sys-row") && widget.get_visible();
+            count.set(count.get() + u32::from(is_shown));
+            false
+        });
+        count.get()
+    };
+    desk.open("memory");
+    assert!(desk.shows("Type to search") && !desk.shows("needle.sh (bash)"));
+    let all = rows();
+    assert!(all > 1);
+    desk.tap(Key::Down);
+    let other = desk.selected();
+    desk.type_text("Needle BASH");
+    assert!(desk.shows("needle.sh (bash)"));
+    assert_eq!(rows(), 1);
+    // What isn't listed any more can't be ended.
+    assert!(!desk.shows(&other) && !button("End task"));
+    desk.idle(Duration::from_millis(2300));
+    assert_eq!(rows(), 1, "it stays so with the next reading");
+    desk.tap(Key::Down);
+    assert!(desk.selected().contains(&pid));
+    desk.tap(Key::BackSpace);
+    assert!(desk.selected().contains(&pid), "it is still listed");
+
+    // Esc ends the search first.
+    desk.tap(Key::Escape);
+    assert!(desk.host.current().is_some() && rows() >= all.min(60));
+    desk.type_text("nosuchthing");
+    assert!(desk.shows("Nothing found") && rows() == 0);
+    desk.tap(Key::Escape);
+    assert!(desk.shows("Select a process to end it") && rows() > 1);
+
+    // By its number, and ended.
+    desk.type_text(&pid);
+    desk.tap(Key::Down);
+    while !desk.selected().starts_with("needle.sh") {
+        desk.tap(Key::Down); // the number can be a part of another's
+    }
+    desk.tap(Key::Delete);
+    nap(450);
+    desk.tap(Key::Delete);
+    assert_eq!(needle.0.wait().unwrap().signal(), Some(15));
+    desk.wait("the end", || desk.shows("needle.sh (bash) ended"));
+    desk.idle(Duration::from_millis(2300));
+    assert!(desk.shows("needle.sh (bash) ended"));
+
+    // The next opening starts without a search.
+    desk.open("cpu");
+    desk.wait("the processes", || rows() > 1);
+    desk.type_text("nosuchthing");
+    assert!(desk.shows("Nothing found"));
+    desk.check_sizes();
+    desk.open("cpu");
+    assert!(desk.shows("Type to search"));
+    desk.wait("the processes", || rows() > 1);
 }
