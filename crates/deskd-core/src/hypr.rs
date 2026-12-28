@@ -38,6 +38,13 @@ impl Hypr {
         Ok(String::from_utf8_lossy(&reply).into_owned())
     }
 
+    /// Hyprland's events as they happen, one per line. Reading never waits.
+    pub fn events(&self) -> io::Result<UnixStream> {
+        let events = UnixStream::connect(self.dir.join(".socket2.sock"))?;
+        events.set_nonblocking(true)?;
+        Ok(events)
+    }
+
     fn query(&self, what: &str) -> io::Result<Value> {
         Ok(serde_json::from_str(&self.request(&format!("j/{what}"))?)?)
     }
