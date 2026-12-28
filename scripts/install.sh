@@ -46,7 +46,7 @@ for app in "terminal alacritty" "launcher rofi"; do
         note "$program is missing; to use another $key, see [apps] in the README"
     fi
 done
-if command -v dnf5 >/dev/null && [[ ! -x /usr/local/libexec/deskd-updates ]]; then
+if [[ ! -x /usr/local/libexec/deskd-updates ]]; then
     note "Updates can't be installed from the menu yet; run: scripts/install-updates.sh"
 fi
 
@@ -67,10 +67,15 @@ else
 fi
 systemctl --user enable "$BATTERY.timer"
 systemctl --user restart "$BATTERY.timer" # does nothing without a battery
-if command -v dnf5 >/dev/null; then
-    systemctl --user enable update-notify.service
-    systemctl --user enable --now update-notify.path
-fi
+systemctl --user enable update-notify.service
+systemctl --user enable update-notify.path
+systemctl --user restart update-notify.path
+for unit in "$UNIT" "$BATTERY".{service,timer} battery-log.{service,timer} update-notify.{path,service}; do
+    if [[ -e $CONFIG/systemd/user/$unit ]] &&
+        ! cmp -s "systemd/$unit" "$CONFIG/systemd/user/$unit"; then
+        note "$CONFIG/systemd/user/$unit is used instead of deskd's, and differs from it"
+    fi
+done
 
 log "Settings"
 # The old one would complain about settings that it doesn't know yet.

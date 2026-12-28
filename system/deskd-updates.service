@@ -1,0 +1,10 @@
+[Unit]
+Description=Update packages and Flatpaks
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# `deskd run update-notify` reads what it leaves in /var/lib/deskd-updates.
+StateDirectory=deskd-updates
+ExecStart=/usr/local/libexec/deskd-updates automatic

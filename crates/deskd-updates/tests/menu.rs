@@ -144,6 +144,13 @@ fn updates() {
     }
     assert!(presses > 5, "{presses}");
 
+    // The distribution's own automatic updates.
+    desk.open("updates");
+    desk.wait("the others", || {
+        desk.shows("dnf5-automatic updates automatically too")
+    });
+    desk.check_sizes();
+
     // Another update is running.
     desk.write("busy", "");
     desk.open("updates");

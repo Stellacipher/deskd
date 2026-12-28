@@ -9,12 +9,13 @@ use anyhow::{Result, bail};
 use deskd_core::config::write_atomic;
 use deskd_core::paths::Paths;
 
+use crate::packages::Source;
 use crate::past::{Detail, encode, flatpak_changes};
 use crate::programs::{Programs, Real, Updates, deskd};
 
-/// What dnf5-automatic and system/automatic-updates.conf write.
-const DNF_RESULT: &str = "etc/motd.d/dnf5-automatic";
-const FLATPAK_RESULT: &str = "var/lib/automatic-updates/flatpak.log";
+/// What system/deskd-updates writes for each source: when it started, what the package
+/// manager printed, and its exit status.
+const RESULTS: &str = "var/lib/deskd-updates";
 
 /// A notification that shows its details when clicked.
 #[derive(Debug, PartialEq)]
@@ -104,84 +105,37 @@ impl<P: Programs> Updates<P> {
     }
 
     /// None: nothing changed.
-    fn describe_dnf(&self, text: &str, log: String) -> Option<Note> {
-        let note = |title, body: String, details| Note {
-            title,
-            body,
-            details: vec![details],
-            is_critical: false,
-        };
-        let log = Detail::Log(log);
-        if let Some(error) = dnf_error(text) {
+    fn describe(&self, source: Source, text: &str, log: String) -> Option<Note> {
+        if !text.trim_end().ends_with("\nexit status: 0") {
             return Some(Note {
+                title: match source {
+                    Source::System => "Automatic update failed",
+                    Source::Flatpak => "Flatpak update failed",
+                },
+                body: "Click for details".into(),
+                details: vec![Detail::Log(log)],
                 is_critical: true,
-                ..note("Automatic update failed", error, log)
             });
         }
-        if text.contains("No new upgrades available") {
-            return None;
-        }
-        let installed = "upgrades have been installed";
-        let count = number_before(text, " packages can be upgraded")
-            .or_else(|| number_before(text, " new upgrades have been installed"));
-        if text.contains("Transaction finished") || text.contains(installed) {
-            let update = self.last_update(0);
-            let body = count.map_or("Updated automatically".into(), |count| {
-                format!("{count} updated automatically")
-            });
-            return Some(note(
-                "System updated",
-                body,
-                update.map_or(log, |(update, _)| Detail::System(update)),
-            ));
-        }
-        Some(match count {
-            Some(count) => {
-                let body = format!("{count} packages can be upgraded");
-                note("Updates available", body, log)
+        let (title, count, detail) = match source {
+            Source::System => {
+                let start = text.lines().next()?.strip_prefix("started: ")?;
+                let (update, _) = self.last_update(start.parse().ok()?)?;
+                let count = self.changes(&update).len();
+                ("System updated", count, Detail::System(update))
             }
-            None => note("Automatic update", "Click for details".into(), log),
+            Source::Flatpak => {
+                let count = flatpak_changes(text).len();
+                ("Flatpaks updated", count, Detail::Flatpak(log))
+            }
+        };
+        (count > 0).then(|| Note {
+            title,
+            body: format!("{count} updated automatically"),
+            details: vec![detail],
+            is_critical: false,
         })
     }
-}
-
-/// None: nothing changed.
-fn describe_flatpak(text: &str, log: String) -> Option<Note> {
-    if !text.trim_end().ends_with("exit status: 0") {
-        return Some(Note {
-            title: "Flatpak update failed",
-            body: "Click for details".into(),
-            details: vec![Detail::Log(log)],
-            is_critical: true,
-        });
-    }
-    let count = flatpak_changes(text).len();
-    (count > 0).then(|| Note {
-        title: "Flatpaks updated",
-        body: format!("{count} updated automatically"),
-        details: vec![Detail::Flatpak(log)],
-        is_critical: false,
-    })
-}
-
-/// The number right before some words.
-fn number_before(text: &str, words: &str) -> Option<String> {
-    let before = &text[..text.find(words)?];
-    let start = before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-    Some(before[start..].to_owned()).filter(|number| !number.is_empty())
-}
-
-/// "Failed to … upgrades" or "Transaction failed".
-fn dnf_error(text: &str) -> Option<String> {
-    let failed = text.match_indices("Failed to ").find_map(|(at, start)| {
-        let rest = &text[at + start.len()..];
-        let is_plain = |c: char| c.is_ascii_lowercase() || c == ' ';
-        let end = rest.find(|c| !is_plain(c)).unwrap_or(rest.len());
-        let end = rest[..end].rfind("upgrades")? + "upgrades".len();
-        Some(format!("{start}{}", &rest[..end]))
-    });
-    let transaction = "Transaction failed";
-    failed.or_else(|| text.contains(transaction).then(|| transaction.to_owned()))
 }
 
 /// Tell what the last automatic updates did, unless that was told before.
@@ -190,14 +144,17 @@ pub fn report_automatic(paths: &Paths) -> Result<()> {
 }
 
 fn report_all<P: Programs>(updates: &Updates<P>) -> Result<()> {
-    let dnf = updates.root.join(DNF_RESULT);
-    let dnf = updates.report("dnf", &dnf, "update-notify.state", |text, log| {
-        updates.describe_dnf(text, log)
-    });
-    let flatpak = updates.root.join(FLATPAK_RESULT);
-    let state = "update-notify-flatpak.state";
-    updates.report("flatpak", &flatpak, state, describe_flatpak)?;
-    dnf
+    let mut problems = Vec::new();
+    for source in Source::ALL {
+        let word = source.word();
+        let result = updates.root.join(RESULTS).join(format!("{word}.log"));
+        let state = format!("update-notify-{word}.state");
+        let told = updates.report(word, &result, &state, |text, log| {
+            updates.describe(source, text, log)
+        });
+        problems.extend(told.err());
+    }
+    problems.into_iter().next().map_or(Ok(()), Err)
 }
 
 /// Show a notification, and its details in the menu if it is clicked.
@@ -252,55 +209,62 @@ mod tests {
         updates.programs.notes()
     }
 
-    #[test]
-    fn dnf() {
-        let (_folder, updates) = updates();
+    const SYSTEM: &str = "var/lib/deskd-updates/system.log";
+
+    fn updated(updates: &Updates<Fake>) {
         let history = json!([
-            {"id": 12, "command_line": "dnf install x", "start_time": 9},
-            {"id": 11, "command_line": "/usr/bin/dnf5 automatic --timer", "start_time": 8},
+            {"id": 12, "command_line": "dnf install x", "start_time": 900},
+            {"id": 11, "command_line": "/usr/bin/dnf5 upgrade -y", "start_time": 800},
         ]);
         updates.programs.say("history list", &history.to_string());
-        let report = |text, time| report(&updates, DNF_RESULT, text, time);
-        let text = "34 packages can be upgraded.\nTransaction finished.\n";
-        let note = "normal System updated 34 updated automatically details:system=11";
+        let package =
+            |name| json!({"nevra": format!("{name}-0:1-1.fc45.noarch"), "action": "Upgrade"});
+        let info = json!([{"packages": [package("a"), package("b")]}]);
+        updates.programs.say("history info 11", &info.to_string());
+    }
+
+    #[test]
+    fn the_system() {
+        let (_folder, updates) = updates();
+        updated(&updates);
+        let report = |text, time| report(&updates, SYSTEM, text, time);
+        let text = "started: 799\nComplete!\nexit status: 0\n";
+        let note = "normal System updated 2 updated automatically details:system=11";
         assert_eq!(report(text, 100), [note]);
         assert!(report(text, 100).is_empty(), "told twice");
-        let text = "dnf5-automatic: 23 new upgrades have been installed.\n";
-        let note = "normal System updated 23 updated automatically details:system=11";
-        assert_eq!(report(text, 150), [note]);
-        assert!(report("dnf5-automatic: No new upgrades available.\n", 160).is_empty());
-        let text = "34 packages can be upgraded.\n";
+        // The newest update is from before this.
+        assert!(report("started: 801\nNothing to do.\nexit status: 0\n", 150).is_empty());
+        let text = "started: 801\nno network\nexit status: 1\n";
         let note =
-            "normal Updates available 34 packages can be upgraded details:log=auto-dnf-170.log";
-        assert_eq!(report(text, 170), [note]);
-        let text = "Failed to install upgrades.\n";
-        let note = "critical Automatic update failed Failed to install upgrades details:log=auto-dnf-200.log";
+            "critical Automatic update failed Click for details details:log=auto-system-200.log";
         assert_eq!(report(text, 200), [note]);
-        let log = fs::read_to_string(updates.logs.join("auto-dnf-200.log"));
+        let log = fs::read_to_string(updates.logs.join("auto-system-200.log"));
         assert_eq!(log.unwrap(), text);
     }
 
     #[test]
     fn flatpak() {
         let (_folder, updates) = updates();
-        let report = |text, time| report(&updates, FLATPAK_RESULT, text, time);
-        assert!(report("Nothing to do.\nexit status: 0\n", 100).is_empty());
-        let notes = report("Updating app/o.A/x/s\nexit status: 0\n", 200);
+        let file = "var/lib/deskd-updates/flatpak.log";
+        let report = |text, time| report(&updates, file, text, time);
+        assert!(report("started: 1\nNothing to do.\nexit status: 0\n", 100).is_empty());
+        let notes = report("started: 1\nUpdating app/o.A/x/s\nexit status: 0\n", 200);
         assert!(notes[0].starts_with("normal Flatpaks updated 1 updated"));
-        let notes = report("error\nexit status: 1\n", 300);
+        let notes = report("started: 1\nerror\nexit status: 1\n", 300);
         assert!(notes[0].starts_with("critical Flatpak update failed"));
     }
 
     #[test]
     fn tries_again_if_nothing_shows_notifications() {
         let (_folder, updates) = updates();
-        let outputs = updates.programs.outputs.take();
-        assert!(report(&updates, DNF_RESULT, "Transaction finished.\n", 100).is_empty());
+        updated(&updates);
+        let text = "started: 1\nexit status: 0\n";
+        let mut outputs = updates.programs.outputs.take();
+        let shows = outputs.remove(0); // whether something shows notifications
         updates.programs.outputs.replace(outputs);
-        assert_eq!(
-            report(&updates, DNF_RESULT, "Transaction finished.\n", 100).len(),
-            1
-        );
+        assert!(report(&updates, SYSTEM, text, 100).is_empty());
+        updates.programs.outputs.borrow_mut().push(shows);
+        assert_eq!(report(&updates, SYSTEM, text, 100).len(), 1);
     }
 
     #[test]

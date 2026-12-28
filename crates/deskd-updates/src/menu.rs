@@ -143,6 +143,8 @@ pub struct UpdatesMenu {
     check: Cell<u32>,
     listed: RefCell<Vec<Listed>>,
     waiting: RefCell<Option<Timer>>,
+    /// Automatic updates of the distribution that are on.
+    others: Cell<Option<&'static str>>,
 
     auto: Row,
     views: [View; 3],
@@ -195,6 +197,7 @@ impl Menu for UpdatesMenu {
                 check: Cell::default(),
                 listed: RefCell::default(),
                 waiting: RefCell::default(),
+                others: Cell::default(),
                 auto: Row::toggle("auto", "Automatic updates", move |on| {
                     if let Some(menu) = switch.upgrade() {
                         menu.leave_for(&["update-auto", if on { "true" } else { "false" }]);
@@ -235,6 +238,7 @@ impl Menu for UpdatesMenu {
 
     fn build(self: &Rc<Self>, card: &Card) {
         card.add(&self.auto);
+        self.auto.set_visible(self.updates.can_be_automatic());
         self.views.iter().for_each(|view| card.add(&view.row));
         self.title.add_css_class("mn-title");
         card.append(&self.title);
@@ -249,7 +253,7 @@ impl Menu for UpdatesMenu {
         rows.extend(self.views.iter().map(|view| view.row.clone()));
         rows.extend(self.list().rows());
         rows.extend([self.apply.clone(), self.back.clone()]);
-        rows.retain(Row::is_enabled);
+        rows.retain(|row| row.is_enabled() && row.is_visible());
         rows
     }
 
@@ -266,11 +270,15 @@ impl Menu for UpdatesMenu {
         self.auto.set_enabled(false); // until its state is known
         let (updates, menu) = (self.updates.clone(), self.this.clone());
         background(
-            move || updates.is_automatic(),
-            move |on| {
+            move || (updates.is_automatic(), updates.others()),
+            move |(on, others)| {
                 if let Some(menu) = menu.upgrade() {
                     menu.auto.set_on(on);
                     menu.auto.set_enabled(true);
+                    menu.others.set(others);
+                    if others.is_some() && menu.shown.get() == Shown::Available {
+                        menu.say_progress();
+                    }
                 }
             },
         );
@@ -495,6 +503,11 @@ impl UpdatesMenu {
     }
 
     fn show_progress(&self) {
+        self.say_progress();
+        self.show_action();
+    }
+
+    fn say_progress(&self) {
         let found = self.found.borrow();
         let names = |wanted: fn(Option<&Found>) -> bool| {
             let sources = self.sources().iter();
@@ -504,10 +517,15 @@ impl UpdatesMenu {
         };
         let waiting = names(|found| found.is_none());
         let failed = names(|found| matches!(found, Some(None)));
-        let hint = self.updates.hint(SystemTime::now());
-        let with_hint = |text: &str| match &hint {
-            Some(hint) => format!("{text}. {hint}"),
-            None => text.to_owned(),
+        let others = self.others.get();
+        let hints = [
+            others.map(|name| format!("{name} updates automatically too")),
+            self.updates.hint(SystemTime::now()),
+        ];
+        let with_hint = |text: &str| {
+            let hints = hints.iter().flatten().map(String::as_str);
+            let texts: Vec<&str> = [text].into_iter().chain(hints).collect();
+            texts.join(". ")
         };
         self.say(&if !waiting.is_empty() {
             format!("Checking {waiting}…")
@@ -527,8 +545,6 @@ impl UpdatesMenu {
                 "Unticked packages are held back until released"
             })
         });
-        drop(found);
-        self.show_action();
     }
 
     // Packages

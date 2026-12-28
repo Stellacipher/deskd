@@ -10,8 +10,8 @@ use rustix::io::Errno;
 use crate::programs::{Programs, Updates};
 
 /// The timer of automatic updates, and what it runs.
-pub const TIMER: &str = "dnf5-automatic.timer";
-const AUTOMATIC: &str = "dnf5-automatic.service";
+pub const TIMER: &str = "deskd-updates.timer";
+const AUTOMATIC: &str = "deskd-updates.service";
 /// What system/deskd-updates installs with.
 pub const MANUAL: &str = "deskd-update.service";
 

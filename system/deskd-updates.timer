@@ -1,0 +1,11 @@
+# The updates menu switches this on and off.
+[Unit]
+Description=Update packages and Flatpaks daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -8,6 +8,8 @@
 #   install       system NAME
 # Holds and releases come first. If one fails, nothing is installed and the
 # exit status is 90; otherwise it is the status of the update.
+#
+# "automatic" alone updates everything that isn't held, for deskd-updates.service.
 
 set -u
 export PATH=/usr/sbin:/usr/bin LC_ALL=C
@@ -49,18 +51,23 @@ run_service() {
 hold_dnf5() { dnf5 versionlock add "$@"; }
 release_dnf5() { dnf5 versionlock delete "$@"; }
 install_dnf5() { run_service /usr/bin/dnf5 upgrade -y "$@"; }
+all_dnf5() { dnf5 upgrade -y; }
 
 hold_apt-get() { apt-mark hold "$@"; }
 release_apt-get() { apt-mark unhold "$@"; }
+# Nobody can answer questions, so changed configuration files stay. Like upgrades from a
+# terminal, it never removes packages. Debian's own daily jobs can have the lock for a while.
+apt_options=(-y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+    -o DPkg::Lock::Timeout=600)
 install_apt-get() {
-    # Nobody can answer questions, so changed configuration files stay. Like upgrades from a
-    # terminal, it never removes packages. The names come after the script's own name.
     # shellcheck disable=SC2016
-    run_service /usr/bin/env DEBIAN_FRONTEND=noninteractive /bin/sh -c '
-        apt-get update
-        exec apt-get install -y --only-upgrade --no-remove \
-            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
-    ' deskd-updates "$@"
+    run_service /usr/bin/env DEBIAN_FRONTEND=noninteractive \
+        /bin/sh -c 'apt-get update; exec apt-get "$@"' deskd-updates \
+        install --only-upgrade "${apt_options[@]}" "$@"
+}
+all_apt-get() {
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade --with-new-pkgs "${apt_options[@]}"
 }
 
 # Holds for pacman are in a file of their own, one a line, which pacman.conf includes.
@@ -94,19 +101,49 @@ install_pacman() { run_service /usr/bin/pacman -Syu --noconfirm; }
 
 hold_zypper() { zypper --non-interactive addlock --type package "$@"; }
 release_zypper() { zypper --non-interactive removelock --type package "$@"; }
+# From 100 to 103 it worked, but says something, such as that a restart is needed.
+# shellcheck disable=SC2016
+zypper_script='zypper --non-interactive "$@"; code=$?
+    [ $code -lt 100 ] || [ $code -gt 103 ] || code=0; exit $code'
+is_tumbleweed() { grep -qs opensuse-tumbleweed /etc/os-release; }
 install_zypper() {
     local what=(update --auto-agree-with-licenses "$@")
-    if grep -qs opensuse-tumbleweed /etc/os-release; then
-        what=(dist-upgrade --auto-agree-with-licenses) # all but the held, as with pacman
+    ! is_tumbleweed || what=(dist-upgrade --auto-agree-with-licenses) # all but the held
+    run_service /bin/sh -c "$zypper_script" deskd-updates "${what[@]}"
+}
+all_zypper() {
+    local what=update
+    ! is_tumbleweed || what=dist-upgrade
+    sh -c "$zypper_script" deskd-updates "$what" --auto-agree-with-licenses
+}
+
+# Run a program and leave when it started, what it printed and its exit status in a file
+# that everyone can read. It appears in one step, as something waits for it.
+keep_result() {
+    local file=/var/lib/deskd-updates/$1.log code
+    shift
+    echo "started: $(date +%s)" >"$file.new"
+    "$@" >>"$file.new" 2>&1
+    code=$?
+    printf '\nexit status: %s\n' "$code" >>"$file.new"
+    chmod 644 "$file.new" && mv "$file.new" "$file" && return "$code"
+}
+
+update_automatically() {
+    local manager code=0
+    manager=$(find_manager)
+    [[ $manager != pacman ]] || die "updates of this system need someone to watch them"
+    mkdir -p /var/lib/deskd-updates || exit
+    [[ -z $manager ]] || keep_result system "all_$manager" || code=$?
+    if command -v flatpak >/dev/null; then
+        keep_result flatpak flatpak update --system -y --noninteractive || code=$?
     fi
-    # From 100 on it worked, but says something, such as that a restart is needed.
-    # shellcheck disable=SC2016
-    run_service /bin/sh -c 'zypper --non-interactive "$@"; code=$?; [ $code -lt 100 ] || [ $code -gt 103 ] || code=0
-        exit $code' deskd-updates "${what[@]}"
+    exit "$code"
 }
 
 hold_system=() release_system=() hold_flatpak=() release_flatpak=() install_system=()
 
+[[ $# != 1 || $1 != automatic ]] || update_automatically
 (( $# > 0 && $# % 3 == 0 )) || die "expected ACTION SOURCE KEY"
 while (( $# > 0 )); do
     case $2 in

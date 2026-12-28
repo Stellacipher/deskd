@@ -35,18 +35,33 @@ updates() {
 prepare
 mapfile -t names < <(pending)
 echo "${#names[@]} updates"
-((${#names[@]} >= 2)) || fail "too few updates to try this with"
-held=${names[0]} wanted=${names[-1]}
+((${#names[@]} >= 3)) || fail "too few updates to try this with"
+held=${names[0]} other=${names[1]} wanted=${names[-1]}
 old_held=$(version "$held") old_wanted=$(version "$wanted")
+old_other=$(version "$other")
 updates hold system "$held" install system "$wanted" >/tmp/log 2>&1 || { tail -20 /tmp/log; fail "install"; }
 [[ $(version "$held") == "$old_held" ]] || fail "$held was held, but changed"
 [[ $(version "$wanted") != "$old_wanted" ]] || { tail -20 /tmp/log; fail "$wanted wasn't updated"; }
+
+code=0
+updates automatic || code=$?
+if [[ $(type -P pacman) && ! $(type -P apt-get) ]]; then
+    ((code == 90)) || fail "automatic updates gave $code"
+    automatic="refused automatic updates"
+else
+    log=/var/lib/deskd-updates/system.log
+    ((code == 0)) && [[ $(tail -1 $log) == "exit status: 0" ]] || { tail -20 $log; fail "automatic updates"; }
+    [[ $(version "$held") == "$old_held" ]] || fail "$held was held, but updated automatically"
+    [[ $(version "$other") != "$old_other" ]] || fail "$other wasn't updated automatically"
+    automatic="updated the rest automatically"
+fi
+
 updates release system "$held" >/dev/null
 updates install system "$held" >/tmp/log 2>&1 || { tail -20 /tmp/log; fail "install after release"; }
 [[ $(version "$held") != "$old_held" ]] || fail "$held was released, but not updated"
 code=0; updates install system "$held" remove system "$held" 2>/dev/null || code=$?
 ((code == 90)) || fail "an odd action gave $code"
-echo "held $held, updated $wanted, released $held"
+echo "held $held, updated $wanted, $automatic, released $held"
 END
 
 read -r -d '' fedora <<'END' || true
@@ -75,10 +90,10 @@ pending() { pacman -Qu | awk '!/ignored/ {print $1}'; }
 version() { pacman -Q "$1"; }
 END
 read -r -d '' tumbleweed <<'END' || true
-# Tumbleweed only has a current image, so this makes two packages with an update each.
+# Tumbleweed only has a current image, so this makes three packages with an update each.
 prepare() {
     zypper -q --non-interactive install rpm-build >/dev/null 2>&1
-    for version in 1 2; do for name in try-a try-b; do
+    for version in 1 2; do for name in try-a try-b try-c; do
         printf '%s\n' "Name: $name" "Version: $version" "Release: 0" "Summary: x" "License: MIT" \
             "BuildArch: noarch" "%description" "x" "%files" >/tmp/x.spec
         rpmbuild -bb --quiet --define "_rpmdir /tmp/$version" /tmp/x.spec >/dev/null 2>&1

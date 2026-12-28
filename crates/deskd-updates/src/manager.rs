@@ -157,6 +157,32 @@ impl<P: Programs> Updates<P> {
         is_missing.then_some("pacman-contrib")
     }
 
+    /// Whether deskd can update by itself here. Arch wants someone to watch its updates.
+    pub(crate) fn can_be_automatic(&self) -> bool {
+        self.manager != Some(Manager::Pacman) && !self.sources.is_empty()
+    }
+
+    /// Automatic updates that the distribution brings and that are on.
+    pub(crate) fn others(&self) -> Option<&'static str> {
+        let is_enabled = |timer| {
+            let words = ["systemctl", "is-enabled", "--quiet", timer];
+            let status = self.programs.status(&words, None);
+            status.is_ok_and(|code| code == 0)
+        };
+        match self.manager? {
+            Manager::Dnf => is_enabled("dnf5-automatic.timer").then_some("dnf5-automatic"),
+            Manager::Apt => {
+                let setting = ["apt-config", "dump", "APT::Periodic::Unattended-Upgrade"];
+                let is_set = self.text(&setting).is_some_and(|text| {
+                    let value = text.split('"').nth(1);
+                    value.is_some_and(|value| !["", "0"].contains(&value))
+                });
+                (is_set && is_enabled("apt-daily-upgrade.timer")).then_some("unattended-upgrades")
+            }
+            Manager::Pacman | Manager::Zypper => None,
+        }
+    }
+
     /// Something to know about the list of updates.
     pub(crate) fn hint(&self, now: SystemTime) -> Option<String> {
         match self.manager? {
@@ -230,6 +256,27 @@ mod tests {
         updates.manager = Some(Manager::Pacman);
         assert_eq!(updates.missing(|_| false), Some("pacman-contrib"));
         assert_eq!(updates.missing(|program| program == "checkupdates"), None);
+    }
+
+    #[test]
+    fn finds_other_automatic_updates() {
+        let (_folder, mut updates) = crate::programs::tests::updates();
+        assert_eq!(updates.others(), Some("dnf5-automatic"));
+        updates.manager = Some(Manager::Apt);
+        assert_eq!(updates.others(), None);
+        let setting = "APT::Periodic::Unattended-Upgrade";
+        for (value, others) in [("0", None), ("1", Some("unattended-upgrades"))] {
+            updates.programs.outputs.take();
+            updates
+                .programs
+                .say("apt-config", &format!("{setting} \"{value}\";\n"));
+            assert_eq!(updates.others(), others);
+        }
+        updates.programs.statuses.replace(vec![("is-enabled", 1)]);
+        assert_eq!(updates.others(), None);
+        assert!(updates.can_be_automatic());
+        updates.manager = Some(Manager::Pacman);
+        assert!(!updates.can_be_automatic());
     }
 
     #[test]

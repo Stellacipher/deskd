@@ -29,6 +29,9 @@ pub fn set_automatic(paths: &Paths, on: bool) -> Result<()> {
 
 impl<P: Programs> Updates<P> {
     fn set_automatic(&self, on: bool) -> Result<()> {
+        if !self.has_helper() {
+            return Ok(());
+        }
         let action = if on { "enable" } else { "disable" };
         let words = ["pkexec", "systemctl", action, "--now", TIMER];
         if self.programs.status(&words, None)? == 0 {
@@ -38,6 +41,17 @@ impl<P: Programs> Updates<P> {
             self.notify("Updates", &problem, "critical");
         }
         Ok(())
+    }
+
+    /// Tells the user if it isn't there.
+    fn has_helper(&self) -> bool {
+        let is_there = access(&self.helper, Access::EXEC_OK).is_ok();
+        if !is_there {
+            let helper = self.helper.display();
+            let problem = format!("{helper} is missing. Run scripts/install-updates.sh");
+            self.notify("Updates", &problem, "critical");
+        }
+        is_there
     }
 
     fn run(&self, steps: &[Step]) -> Result<()> {
@@ -72,9 +86,7 @@ impl<P: Programs> Updates<P> {
 
         if !as_root.is_empty() {
             let helper = self.helper.to_string_lossy();
-            if access(&self.helper, Access::EXEC_OK).is_err() {
-                let problem = format!("{helper} is missing. Run scripts/install-updates.sh");
-                self.notify("Updates", &problem, "critical");
+            if !self.has_helper() {
                 return Ok(());
             }
             let since = Timestamp::now().as_second();
@@ -253,6 +265,9 @@ mod tests {
         updates.helper = "/nope".into();
         assert!(end(&updates, "install system aa").contains("scripts/install-updates.sh"));
         assert!(ran(&updates).is_empty());
+        updates.set_automatic(true).unwrap();
+        let note = updates.programs.notes().pop().unwrap();
+        assert!(note.contains("scripts/install-updates.sh") && ran(&updates).is_empty());
     }
 
     /// It runs as root, so it takes nothing but what `Step` gives it.
@@ -269,6 +284,7 @@ mod tests {
             &["install", "flatpak", "app/o.N/x/s"],
             &["hold", "flatpak", "app/o.N"],
             &["remove", "system", "a"],
+            &["automatic", "x"],
             &["install", "dnf", "a"],
         ] {
             let status = std::process::Command::new(helper)
