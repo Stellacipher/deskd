@@ -10,6 +10,7 @@ license = "MIT"
 
 [workspace.dependencies]
 deskd-core = { path = "crates/deskd-core" }
+deskd-pointer = { path = "crates/deskd-pointer" }
 
 anyhow     = "1"
 serde      = { version = "1", features = ["derive"] }

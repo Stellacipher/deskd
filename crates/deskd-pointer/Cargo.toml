@@ -1,0 +1,15 @@
+[package]
+name = "deskd-pointer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow     = { workspace = true }
+deskd-core = { workspace = true }
+serde      = { workspace = true }
+toml_edit  = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
