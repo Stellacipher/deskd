@@ -94,7 +94,10 @@ fn power() {
 
     // Without the service, its rows can't be selected.
     desk.open("power");
-    assert!(desk.shows("50%  Discharging") && desk.shows("Profiles need the tuned-ppd service"));
+    assert!(
+        desk.shows("50%  Discharging")
+            && desk.shows("Profiles need tuned-ppd or power-profiles-daemon")
+    );
     desk.wait("the log", || desk.shows("tool-f"));
     assert!(!desk.shows("tool-g") && !desk.shows("old"));
     assert!(desk.shows("0.2 h on battery, 60.0 W on average") && desk.shows("0.5 Wh"));

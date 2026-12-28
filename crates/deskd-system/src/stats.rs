@@ -167,17 +167,23 @@ impl Memory {
     }
 }
 
-/// AMD's temperature sensor.
+/// Names of the processor's temperature sensor: AMD's, another driver for it, Intel's, and
+/// that of many ARM boards. The first that is there counts.
+const SENSORS: [&str; 4] = ["k10temp", "zenpower", "coretemp", "cpu_thermal"];
+
+/// The processor's temperature sensor.
 pub struct Sensor(PathBuf);
 
 impl Sensor {
     /// Its number can change with every start, so this goes by name.
     pub fn find(root: &Path) -> Option<Self> {
         let sensors = fs::read_dir(root.join("sys/class/hwmon")).ok()?.flatten();
-        let found = sensors.map(|sensor| sensor.path()).find(|sensor| {
-            fs::read_to_string(sensor.join("name")).is_ok_and(|name| name.trim() == "k10temp")
+        let found = sensors.filter_map(|sensor| {
+            let name = fs::read_to_string(sensor.path().join("name")).ok()?;
+            let place = SENSORS.iter().position(|known| *known == name.trim())?;
+            Some((place, sensor.path()))
         });
-        Some(Self(found?.join("temp1_input")))
+        Some(Self(found.min()?.1.join("temp1_input")))
     }
 
     pub fn degrees(&self) -> Option<u64> {
@@ -300,12 +306,21 @@ mod tests {
     fn finds_the_sensor_by_name() {
         let root = tempfile::tempdir().unwrap();
         assert!(Sensor::find(root.path()).is_none());
-        for (number, name) in ["nvme", "k10temp"].iter().enumerate() {
+        let add = |number: u32, name: &str| {
             let folder = root.path().join(format!("sys/class/hwmon/hwmon{number}"));
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join("name"), format!("{name}\n")).unwrap();
             fs::write(folder.join("temp1_input"), format!("{number}7500\n")).unwrap();
+        };
+        let degrees = || Sensor::find(root.path()).and_then(|sensor| sensor.degrees());
+        add(1, "nvme");
+        assert_eq!(degrees(), None);
+        for name in ["k10temp", "zenpower", "coretemp", "cpu_thermal"] {
+            add(2, name);
+            assert_eq!(degrees(), Some(27), "{name}");
         }
-        assert_eq!(Sensor::find(root.path()).unwrap().degrees(), Some(17));
+        // The processor's own wins over the board's.
+        add(3, "k10temp");
+        assert_eq!(degrees(), Some(37));
     }
 }

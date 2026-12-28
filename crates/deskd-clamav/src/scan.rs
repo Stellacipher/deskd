@@ -10,7 +10,8 @@ use anyhow::{Context, Result};
 use deskd_core::paths::Paths;
 use jiff::ZonedDateTime;
 
-const SERVICE: &str = "clamav-freshclam.service";
+/// The service that updates the virus database. Distributions name it differently.
+const SERVICES: [&str; 2] = ["clamav-freshclam.service", "freshclam.service"];
 /// What a scan of everything leaves out, as it isn't on a disk.
 const NOT_FILES: &str = "--exclude-dir=^/(proc|sys|dev|run|tmp/.X11-unix)";
 
@@ -130,18 +131,29 @@ impl Counts {
     }
 }
 
+fn service(exists: impl Fn(&str) -> bool) -> &'static str {
+    let found = SERVICES.into_iter().find(|service| exists(service));
+    found.unwrap_or(SERVICES[0])
+}
+
 /// Have the virus database checked for updates now.
 pub fn update() -> Result<()> {
     let status = |words: &[&str]| {
         let mut command = Command::new(words[0]);
         command.args(&words[1..]).status().map(|s| s.success())
     };
-    if !status(&["systemctl", "is-active", "--quiet", SERVICE])? {
+    let service = service(|name| {
+        let mut command = Command::new("systemctl");
+        command.args(["cat", name]);
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        command.status().is_ok_and(|status| status.success())
+    });
+    if !status(&["systemctl", "is-active", "--quiet", service])? {
         let text = format!(
-            "{SERVICE} isn't running. Turn it on with: sudo systemctl enable --now {SERVICE}"
+            "{service} isn't running. Turn it on with: sudo systemctl enable --now {service}"
         );
         notify("ClamAV", &text, true);
-    } else if status(&["pkexec", "systemctl", "reload", SERVICE])? {
+    } else if status(&["pkexec", "systemctl", "reload", service])? {
         notify("ClamAV", "Checking for new virus definitions", false);
     } else {
         notify("ClamAV", "Couldn't update the virus definitions", true);
@@ -170,6 +182,15 @@ pub(crate) fn typed_path(home: &Path, text: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_update_service() {
+        let only = |name: &'static str| service(move |service| service == name);
+        assert_eq!(only("freshclam.service"), "freshclam.service"); // openSUSE
+        assert_eq!(only("clamav-freshclam.service"), "clamav-freshclam.service");
+        assert_eq!(service(|_| true), "clamav-freshclam.service");
+        assert_eq!(service(|_| false), "clamav-freshclam.service");
+    }
 
     #[test]
     fn counts() {

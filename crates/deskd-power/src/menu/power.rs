@@ -17,7 +17,7 @@ use crate::state;
 
 const UPDATE: Duration = Duration::from_secs(1);
 const USAGE_LINES: usize = 6;
-const NO_PROFILES: &str = "Profiles need the tuned-ppd service";
+const NO_PROFILES: &str = "Profiles need tuned-ppd or power-profiles-daemon";
 
 /// (name, text, letter)
 const PROFILES: [(&str, &str, char); 3] = [
