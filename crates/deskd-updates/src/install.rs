@@ -264,6 +264,8 @@ mod tests {
             &["install", "system"],
             &["install", "system", "--setopt=x"],
             &["install", "system", "a;b"],
+            &["install", "system", "a-"],
+            &["install", "system", "a:"],
             &["install", "flatpak", "app/o.N/x/s"],
             &["hold", "flatpak", "app/o.N"],
             &["remove", "system", "a"],

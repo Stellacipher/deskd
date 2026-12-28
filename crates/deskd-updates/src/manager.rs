@@ -1,10 +1,15 @@
 //! The package managers that deskd knows, and which one this system uses.
 
+mod apt;
 mod dnf;
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::SystemTime;
+
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 
 use crate::packages::Pending;
 use crate::programs::{Programs, Updates};
@@ -61,12 +66,30 @@ impl Manager {
     }
 }
 
+/// An entry of a package manager's history.
+pub struct Entry {
+    /// In seconds, which also name it.
+    start: i64,
+    /// Whether it updated something, not only installed or removed.
+    is_update: bool,
+    lines: Vec<String>,
+}
+
+/// A time as logs have it, such as "2026-12-28  22:31:40", in seconds.
+fn seconds(text: &str) -> Option<i64> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let time = DateTime::strptime("%Y-%m-%d %H:%M:%S", words.join(" ")).ok()?;
+    let time = TimeZone::system().to_zoned_datetime(time).ok()?;
+    Some(time.timestamp().as_second())
+}
+
 /// What is asked of the package manager.
 impl<P: Programs> Updates<P> {
     /// None: the check failed.
     pub(crate) fn pending_system(&self) -> Option<Pending> {
         match self.manager? {
             Manager::Dnf => dnf::pending(self),
+            Manager::Apt => apt::pending(self),
             _ => None,
         }
     }
@@ -74,23 +97,46 @@ impl<P: Programs> Updates<P> {
     pub(crate) fn held_system(&self) -> BTreeSet<String> {
         match self.manager {
             Some(Manager::Dnf) => dnf::held(self),
+            Some(Manager::Apt) => apt::held(self),
             _ => BTreeSet::new(),
         }
     }
 
     /// What names the newest update since then, and when it started, both times in seconds.
     pub(crate) fn last_update(&self, since: i64) -> Option<(String, i64)> {
-        match self.manager? {
-            Manager::Dnf => dnf::last_update(self, since),
-            _ => None,
+        if self.manager? == Manager::Dnf {
+            return dnf::last_update(self, since);
         }
+        let entries = self.history().into_iter().rev();
+        let mut updates = entries.filter(|entry| entry.is_update && entry.start >= since);
+        updates
+            .next()
+            .map(|entry| (entry.start.to_string(), entry.start))
     }
 
     /// The packages that this update changed.
     pub(crate) fn changes(&self, update: &str) -> Vec<String> {
+        if self.manager == Some(Manager::Dnf) {
+            return dnf::changes(self, update);
+        }
+        let entries = self.history().into_iter();
+        let same = entries.filter(|entry| entry.start.to_string() == update);
+        same.flat_map(|entry| entry.lines).collect()
+    }
+
+    /// Oldest first. dnf has its own way to look things up.
+    fn history(&self) -> Vec<Entry> {
         match self.manager {
-            Some(Manager::Dnf) => dnf::changes(self, update),
+            Some(Manager::Apt) => apt::history(self),
             _ => Vec::new(),
+        }
+    }
+
+    /// Something to know about the list of updates.
+    pub(crate) fn hint(&self, now: SystemTime) -> Option<String> {
+        match self.manager? {
+            Manager::Apt => apt::hint(self, now),
+            _ => None,
         }
     }
 }

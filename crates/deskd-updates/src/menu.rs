@@ -4,7 +4,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use deskd_core::text::clean;
 use deskd_ui::edge::Along;
@@ -497,6 +497,11 @@ impl UpdatesMenu {
         };
         let waiting = names(|found| found.is_none());
         let failed = names(|found| matches!(found, Some(None)));
+        let hint = self.updates.hint(SystemTime::now());
+        let with_hint = |text: &str| match &hint {
+            Some(hint) => format!("{text}. {hint}"),
+            None => text.to_owned(),
+        };
         self.say(&if !waiting.is_empty() {
             format!("Checking {waiting}…")
         } else if !failed.is_empty() {
@@ -504,9 +509,9 @@ impl UpdatesMenu {
         } else if self.updates.sources.is_empty() {
             "No supported package manager".into()
         } else if self.listed.borrow().is_empty() {
-            "Everything is up to date".into()
+            with_hint("Everything is up to date")
         } else {
-            "Unticked packages are held back until released".into()
+            with_hint("Unticked packages are held back until released")
         });
         drop(found);
         self.show_action();

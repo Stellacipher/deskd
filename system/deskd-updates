@@ -23,6 +23,7 @@ find_manager() {
     for name in $ID $ID_LIKE; do
         case $name in
             fedora | rhel | centos) name=dnf5 ;;
+            debian | ubuntu) name=apt-get ;;
             *) continue ;;
         esac
         if command -v "$name" >/dev/null; then
@@ -30,7 +31,7 @@ find_manager() {
             return
         fi
     done
-    for name in dnf5; do
+    for name in dnf5 apt-get; do
         if command -v "$name" >/dev/null; then
             echo "$name"
             return
@@ -47,12 +48,26 @@ hold_dnf5() { dnf5 versionlock add "$@"; }
 release_dnf5() { dnf5 versionlock delete "$@"; }
 install_dnf5() { run_service /usr/bin/dnf5 upgrade -y "$@"; }
 
+hold_apt-get() { apt-mark hold "$@"; }
+release_apt-get() { apt-mark unhold "$@"; }
+install_apt-get() {
+    # Nobody can answer questions, so changed configuration files stay. Like upgrades from a
+    # terminal, it never removes packages. The names come after the script's own name.
+    # shellcheck disable=SC2016
+    run_service /usr/bin/env DEBIAN_FRONTEND=noninteractive /bin/sh -c '
+        apt-get update
+        exec apt-get install -y --only-upgrade --no-remove \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
+    ' deskd-updates "$@"
+}
+
 hold_system=() release_system=() hold_flatpak=() release_flatpak=() install_system=()
 
 (( $# > 0 && $# % 3 == 0 )) || die "expected ACTION SOURCE KEY"
 while (( $# > 0 )); do
     case $2 in
-        system) [[ $3 =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*$ ]] || die "bad package name: $3" ;;
+        # "NAME:i386" is a package of another architecture, and "NAME-" would remove it.
+        system) [[ $3 =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*(:[a-z0-9-]*[a-z0-9])?$ && $3 != *- ]] || die "bad package name: $3" ;;
         flatpak) [[ $3 =~ ^(app|runtime)(/[A-Za-z0-9_][A-Za-z0-9._-]*){3}$ ]] || die "bad ref: $3" ;;
     esac
     case "$1 $2" in
