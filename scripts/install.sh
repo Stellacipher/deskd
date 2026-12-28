@@ -30,8 +30,7 @@ PATH=$CARGO_BIN:$PATH      # rustup may be newer than this login
 if [[ ${1:-} == --system ]]; then
     log "Packages"
     sudo dnf install -y --skip-unavailable gcc pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel \
-        SwayNotificationCenter libnotify playerctl brightnessctl wireplumber \
-        pulseaudio-utils curl alacritty rofi ncdu clamav dnf5-plugin-automatic
+        libnotify playerctl brightnessctl wireplumber pulseaudio-utils curl
 
     log "What the updates menu needs as root"
     sudo install -D -m 0755 system/update-holds /usr/local/libexec/update-holds
@@ -49,8 +48,7 @@ command -v cargo >/dev/null || fail "Rust is missing; install it from https://ru
 command -v cc >/dev/null && pkg-config --exists gtk4 gtk4-layer-shell-0 ||
     fail "A C compiler or GTK's build files are missing; run: $0 --system"
 missing=()
-for program in pkexec playerctl swaync-client wpctl pactl brightnessctl notify-send \
-    curl setpriv dnf5 flatpak ncdu clamscan; do
+for program in pkexec playerctl wpctl pactl brightnessctl notify-send curl setpriv; do
     command -v "$program" >/dev/null || missing+=("$program")
 done
 if ((${#missing[@]})); then
@@ -65,7 +63,7 @@ for app in "terminal alacritty" "launcher rofi"; do
         note "$program is missing; to use another $key, see [apps] in the README"
     fi
 done
-if [[ ! -x /usr/local/libexec/update-holds ]]; then
+if command -v dnf5 >/dev/null && [[ ! -x /usr/local/libexec/update-holds ]]; then
     note "Updates can't be installed from the menu yet; run: $0 --system"
 fi
 

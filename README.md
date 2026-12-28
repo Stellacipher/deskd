@@ -49,9 +49,14 @@ For Hyprland deskd writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
 | `deskd battery-report [DAYS]` | which programs used the battery |
 | `deskd config check`, `deskd config migrate` | mistakes in settings, and settings of an older deskd |
 
-They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `swaync-client`, `wpctl`, `pactl`,
-`brightnessctl`, `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need
-a terminal, `dnf5`, `flatpak`, `ncdu`, `clamscan` or a power profile service.
+They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `wpctl`, `pactl`, `brightnessctl`,
+`notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need a terminal or a power
+profile service.
+
+These are optional, and `install.sh --system` leaves them to you: Alacritty and rofi, or others
+under `[apps]` in `config.toml`; swaync for the bell and the notification panel; `clamscan` for
+virus scans; `ncdu` to see what fills a disk; and `dnf5`, `dnf5-plugin-automatic` and `flatpak`
+for updates.
 
 `deskd-battery.timer` warns when the battery is down to 20, 15, 10 and 5%, and suspends at 2%.
 It doesn't need the daemon, so that no problem with the menus can stop the suspend.
