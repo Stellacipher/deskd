@@ -1,0 +1,85 @@
+/* Styles of every menu, loaded after waybar/colors.css, which names the colors.
+ * Lengths are for 15px text and get resized. look.rs sets @menuBg, --corner and
+ * --row-pad. */
+
+/* The backdrop surface is transparent; only the .card paints. */
+window { background: transparent; }
+
+.card {
+  padding: 20px 28px 24px 28px;
+  background: @menuBg;
+  /* The same border as the rofi menus (rofi/layout.rasi); @blue is the accent. */
+  border: 2px solid @blue;
+  border-radius: var(--corner);
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.55);
+  color: @text;
+  font-family: "RobotoMono Nerd Font Propo";
+}
+
+/* No border or corners on the side that touches the bar. */
+.card.edge-top {
+  border-top: none;
+  border-radius: 0 0 var(--corner) var(--corner);
+}
+
+.mn-section { margin-top: 14px; }
+
+.mn-title {
+  margin: 14px 0 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: @blue;
+}
+.mn-title:first-child { margin-top: 0; }
+
+/* The negative margin lets the highlight reach past the text. */
+.mn-search { margin-bottom: 8px; font-size: 15px; color: @subtext; }
+.mn-search.active { color: @blue; }
+.mn-row { margin: 0 -12px; padding: var(--row-pad) 12px; border-radius: calc(var(--corner) / 2); font-size: 15px; }
+.mn-list { margin: 0 -12px; min-width: 28px; } /* min-width more than offsets the margin */
+.mn-list .mn-row { margin: 0; }
+.mn-row:hover { background: alpha(@surface, 0.45); }
+.mn-row.selected { background: @surface; }
+
+.mn-back { margin-top: 10px; color: @subtext; }
+.mn-row:disabled { opacity: 0.5; }
+.mn-row.danger { background: @red; color: @base; }
+.mn-mark { color: @blue; }
+.mn-info, .mn-text { font-size: 13px; color: @subtext; }
+.mn-row.danger .mn-info { color: @base; }
+.mn-details { margin-left: 28px; }
+.mn-question { padding: 7px 12px; font-size: 15px; color: @text; }
+.mn-status { min-height: 20px; margin-top: 8px; font-size: 13px; color: @subtext; }
+.gone { opacity: 0.4; }
+
+.mn-row switch {
+  min-width: 40px;
+  min-height: 20px;
+  border: none;
+  border-radius: 10px;
+  background: alpha(@overlay, 0.35);
+}
+.mn-row switch:checked { background: @blue; }
+.mn-row switch slider {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 2px;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  background: @text;
+}
+/* Otherwise its size also changes slowly, while the popup measures it. */
+.mn-row switch, .mn-row switch slider { transition: none; }
+.mn-row switch image { color: transparent; }
+.mn-row entry {
+  min-height: 0;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 6px;
+  outline: none;
+  box-shadow: none;
+  background: @base;
+  color: @text;
+  caret-color: @blue;
+}
