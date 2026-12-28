@@ -7,8 +7,10 @@ use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand};
-use deskd_core::ipc;
+use clap::{Parser, Subcommand, ValueEnum};
+use deskd_core::paths::Paths;
+use deskd_core::{field, ipc};
+use deskd_media::Button;
 
 const SERVICE: &str = "deskd.service";
 /// How long the daemon may take to start.
@@ -30,6 +32,20 @@ enum Command {
     Toggle { menu: String },
     /// Open a menu
     Open { menu: String },
+    /// Print a field for Waybar whenever it changes
+    Bar { field: Field },
+    /// Change the volume, or mute the speakers
+    Volume { change: Volume },
+    /// Mute the microphone, or not
+    Mic { change: Mic },
+    /// Change the screen's brightness
+    Brightness { change: Brightness },
+    /// Do something with the player
+    Media { action: Media },
+    /// Open or close the notification panel
+    Notifications,
+    /// Print a line for the lock screen
+    Lock { line: LockLine },
     /// Work with the settings in ~/.config/deskd
     Config {
         #[command(subcommand)]
@@ -37,6 +53,48 @@ enum Command {
     },
     /// Take over the settings of the menus that deskd replaces
     Import,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Field {
+    Clock,
+    Weather,
+    Cpu,
+    MediaPrev,
+    MediaPlay,
+    MediaNext,
+    MediaInfo,
+    Bell,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Volume {
+    Up,
+    Down,
+    Mute,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Mic {
+    Mute,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Brightness {
+    Up,
+    Down,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Media {
+    /// Bring its window to the front
+    Raise,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum LockLine {
+    Weather,
+    NowPlaying,
 }
 
 #[derive(Subcommand)]
@@ -49,6 +107,23 @@ fn main() -> ExitCode {
     let result = match Arguments::parse().command {
         Command::Toggle { menu } => ask(&format!("toggle {menu}")),
         Command::Open { menu } => ask(&format!("open {menu}")),
+        Command::Bar { field } => run_field(field),
+        Command::Volume { change: Volume::Up } => deskd_audio::change_volume(true),
+        Command::Volume {
+            change: Volume::Down,
+        } => deskd_audio::change_volume(false),
+        Command::Volume {
+            change: Volume::Mute,
+        } => deskd_audio::toggle_mute(),
+        Command::Mic { change: Mic::Mute } => deskd_audio::toggle_microphone(),
+        Command::Brightness { change } => {
+            deskd_power::change_brightness(matches!(change, Brightness::Up))
+        }
+        Command::Media {
+            action: Media::Raise,
+        } => deskd_media::raise(),
+        Command::Notifications => deskd_media::toggle_panel(),
+        Command::Lock { line } => print_line(line),
         Command::Daemon | Command::Config { .. } | Command::Import => become_menus(),
     };
     match result {
@@ -58,6 +133,32 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_field(field: Field) -> Result<()> {
+    field::end_with_reader();
+    match field {
+        Field::Clock => deskd_calendar::run_clock(&Paths::from_env()?),
+        Field::Weather => deskd_weather::run_field(&Paths::from_env()?),
+        Field::Cpu => deskd_system::run_cpu(),
+        Field::MediaPrev => deskd_media::run_button(Button::Previous),
+        Field::MediaPlay => deskd_media::run_button(Button::Play),
+        Field::MediaNext => deskd_media::run_button(Button::Next),
+        Field::MediaInfo => deskd_media::run_info(),
+        Field::Bell => deskd_media::run_bell(),
+    }
+}
+
+fn print_line(line: LockLine) -> Result<()> {
+    let text = match line {
+        LockLine::Weather => deskd_weather::line(&Paths::from_env()?),
+        LockLine::NowPlaying => deskd_media::now_playing(),
+    };
+    // Nothing at all without a text, so that the lock screen leaves no gap.
+    if !text.is_empty() {
+        println!("{}", text.trim_end_matches('\n'));
+    }
+    Ok(())
 }
 
 /// Continue as `deskd-menus`, installed next to this program, with the same arguments.

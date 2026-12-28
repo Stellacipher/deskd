@@ -12,6 +12,8 @@ pub struct Paths {
     pub config: PathBuf,
     /// What deskd writes for itself and Hyprland, `~/.local/state/deskd`.
     pub state: PathBuf,
+    /// Everyone's copies of downloads, `~/.cache`.
+    pub cache: PathBuf,
     /// Everyone's settings, `~/.config`.
     pub user_config: PathBuf,
     /// Where /sys and /run are.
@@ -32,6 +34,7 @@ impl Paths {
         Ok(Self {
             config: user_config.join("deskd"),
             state: folder("XDG_STATE_HOME", ".local/state").join("deskd"),
+            cache: folder("XDG_CACHE_HOME", ".cache"),
             user_config,
             root: "/".into(),
         })

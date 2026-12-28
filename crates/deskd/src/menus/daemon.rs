@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
+use std::thread;
 
 use anyhow::{Result, bail};
 use deskd_core::hypr::Hypr;
@@ -45,7 +46,12 @@ pub fn run(paths: Paths) -> Result<()> {
             },
         );
         let host = Host::new(context.clone());
-        registry::register(&host);
+        registry::register(&host, &paths);
+        if let Some(hypr) = Hypr::from_env() {
+            // The Settings popup creates this file.
+            let off_file = paths.state.with_file_name("fullscreen-bar-off");
+            thread::spawn(move || deskd_bar::run(&hypr, &off_file));
+        }
         let watch = reload::watch(&host).inspect_err(|error| {
             context.notify("Settings won't reload by themselves", &error.to_string());
         });

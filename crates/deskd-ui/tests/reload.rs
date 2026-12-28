@@ -72,6 +72,7 @@ fn reloading() {
         state: folder.path().join("state"),
         user_config: folder.path().to_owned(),
         root: folder.path().to_owned(),
+        cache: folder.path().join("cache"),
     };
     let notes = Rc::new(RefCell::new(Vec::<String>::new()));
     let log = notes.clone();

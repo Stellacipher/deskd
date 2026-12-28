@@ -74,6 +74,7 @@ fn paths(folder: &tempfile::TempDir) -> Paths {
         state: folder.path().join("state"),
         user_config: folder.path().join("config"),
         root: folder.path().join("root"),
+        cache: folder.path().join("cache"),
     }
 }
 

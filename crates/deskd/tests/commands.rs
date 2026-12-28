@@ -56,11 +56,13 @@ fn config_check_names_every_mistake() {
     let home = Home::new();
     home.write(".config/deskd/look.toml", "[menus]\nedge = \"left\"\n");
     home.write(".config/deskd/pointer.toml", "[mouse]\n\nscroll = 11\n");
+    home.write(".config/deskd/config.toml", "[wether]\n");
     let output = home.run(&["config", "check"]);
     assert_eq!(output.status.code(), Some(1));
     let problems = stderr(&output);
     assert!(problems.contains("look.toml, line 2: "), "{problems}");
     assert!(problems.contains("pointer.toml, line 3: "), "{problems}");
+    assert!(problems.contains("config.toml, line 1: "), "{problems}");
 }
 
 /// Loading GTK takes longer than everything else that opening a menu needs.

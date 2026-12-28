@@ -128,6 +128,7 @@ impl Test {
             state: folder.path().join("state"),
             user_config: folder.path().to_owned(),
             root: folder.path().to_owned(),
+            cache: folder.path().join("cache"),
         };
         palette(&folder, "#102030");
         let homes = Rc::new(RefCell::new(0));

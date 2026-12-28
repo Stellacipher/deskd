@@ -45,7 +45,8 @@ impl Hypr {
         Ok(events)
     }
 
-    fn query(&self, what: &str) -> io::Result<Value> {
+    /// Ask for something as JSON.
+    pub fn query(&self, what: &str) -> io::Result<Value> {
         Ok(serde_json::from_str(&self.request(&format!("j/{what}"))?)?)
     }
 

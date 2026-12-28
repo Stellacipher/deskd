@@ -60,6 +60,7 @@ impl Test {
             state: path.join("state"),
             user_config: path.clone(),
             root: path.join("root"),
+            cache: path.join("cache"),
         };
         let notes = Rc::new(RefCell::new(Vec::new()));
         let log = notes.clone();

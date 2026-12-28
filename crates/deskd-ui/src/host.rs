@@ -34,7 +34,11 @@ pub struct Host {
     events: RefCell<Option<glib::JoinHandle<()>>>,
     /// The mistakes in settings files that were reported and are still there.
     mistakes: RefCell<Vec<ConfigError>>,
+    checks: RefCell<Vec<Check>>,
 }
+
+/// Finds the mistake in a settings file that no menu reads.
+type Check = Box<dyn Fn() -> Option<ConfigError>>;
 
 /// A menu with its window.
 struct Entry {
@@ -102,6 +106,7 @@ impl Host {
             held: RefCell::default(),
             events: RefCell::default(),
             mistakes: RefCell::default(),
+            checks: RefCell::default(),
         })
     }
 
@@ -198,6 +203,11 @@ impl Host {
         self.look.replace(look);
     }
 
+    /// Also report the mistakes that this finds.
+    pub fn add_check(&self, check: impl Fn() -> Option<ConfigError> + 'static) {
+        self.checks.borrow_mut().push(Box::new(check));
+    }
+
     /// The folder with deskd's settings.
     pub(crate) fn settings_folder(&self) -> &Path {
         &self.context.paths.config
@@ -217,6 +227,7 @@ impl Host {
         }
         let menus = self.menus.borrow().clone();
         mistakes.extend(menus.iter().filter_map(|menu| menu.menu.reload().err()));
+        mistakes.extend(self.checks.borrow().iter().filter_map(|check| check()));
         for mistake in &mistakes {
             if !self.mistakes.borrow().contains(mistake) {
                 self.context
