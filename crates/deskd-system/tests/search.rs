@@ -16,7 +16,8 @@ fn typing_finds_any_process() {
     let pid = needle.pid();
 
     desk.open("memory");
-    assert!(desk.shows("Type to search") && rows(&desk) > 1);
+    desk.wait("the processes", || rows(&desk) > 1);
+    assert!(desk.shows("Type to search"));
     desk.tap(Key::Down);
     // Words in any case. What was selected isn't listed any more, and can't be ended.
     desk.type_text(&format!("{} BASH", needle.name.to_uppercase()));

@@ -43,6 +43,7 @@ fn prepare(desk: &Desk) {
         );
         let colors = desk.read(".config/waybar/colors-test.css");
         desk.write(&format!(".config/waybar/colors-{name}.css"), colors);
+        desk.write(&format!(".config/hypr/themes/{name}.lua"), "");
     }
     desk.write(".config/deskd/themes.toml", list);
     desk.write(".config/gtk-3.0/settings.ini", "mine");
@@ -195,6 +196,7 @@ fn wallpapers(desk: &Desk) {
     desk.wait("the problem", || desk.shows("no other images"));
 
     // Seven images: three lines, with one in the last.
+    desk.program("magick", "exec /usr/bin/magick \"$@\"");
     let folder = desk.path("Pictures/Wallpapers");
     fs::create_dir_all(&folder).unwrap();
     for number in 1..=7 {
@@ -216,6 +218,11 @@ fn wallpapers(desk: &Desk) {
                 == 7
         })
     });
+    let made = desk.log();
+    let made: Vec<_> = made.iter().filter(|l| l.starts_with("magick")).collect();
+    assert_eq!(made.len(), 7);
+    let is_modest = |line: &&String| line.contains("-limit thread 1 -define jpeg:size=960x540 ");
+    assert!(made.iter().all(is_modest), "{made:#?}");
     assert_eq!(desk.selected(), "✓ Desktop D");
     desk.go_to("1, it's");
     desk.tap(Key::Right);

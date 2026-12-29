@@ -13,7 +13,10 @@ use jiff::ZonedDateTime;
 /// The service that updates the virus database. Distributions name it differently.
 const SERVICES: [&str; 2] = ["clamav-freshclam.service", "freshclam.service"];
 /// What a scan of everything leaves out, as it isn't on a disk.
-const NOT_FILES: &str = "--exclude-dir=^/(proc|sys|dev|run|tmp/.X11-unix)";
+const NOT_FILES: &str = r"--exclude-dir=^/(proc|sys|dev|run|tmp/\.X11-unix)(/|$)";
+/// Has clamscan name the files that it didn't check to their end, as if they were infected.
+const NAME_LIMITED: &str = "--alert-exceeds-max=yes";
+const LIMITED: &str = "Heuristics.Limits.Exceeded";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -65,14 +68,7 @@ pub fn scan(paths: &Paths, target: &Target) -> Result<()> {
     let result = run(paths, target, &mut log);
     println!("{line}");
     let (text, is_bad) = match result {
-        Ok((code, Some(Counts { infected, scanned }))) => match (infected, code) {
-            (0, Some(0)) => (format!("Clean. {scanned} files scanned"), false),
-            (0, _) => {
-                let text = format!("Nothing found in {scanned} files. Some couldn't be read");
-                (text, false)
-            }
-            _ => (format!("{infected} infected of {scanned} files"), true),
-        },
+        Ok((code, Some(counts))) => counts.describe(code),
         Ok((_, None)) => ("The scan ended with errors".into(), true),
         Err(error) => (format!("Couldn't scan: {error:#}"), true),
     };
@@ -87,7 +83,7 @@ pub fn scan(paths: &Paths, target: &Target) -> Result<()> {
 /// Scan, and return how clamscan ended and what it counted, if it got that far.
 fn run(paths: &Paths, target: &Target, log: &mut File) -> Result<(Option<i32>, Option<Counts>)> {
     let mut command = Command::new("clamscan");
-    command.args(["-r", "--infected"]);
+    command.args(["-r", "--infected", NAME_LIMITED]);
     match target {
         Target::Home => command.arg(&paths.home),
         Target::System => command.args([NOT_FILES, "/"]),
@@ -114,9 +110,30 @@ fn run(paths: &Paths, target: &Target, log: &mut File) -> Result<(Option<i32>, O
 struct Counts {
     infected: u64,
     scanned: u64,
+    /// Larger than clamscan's limits, so only checked in part.
+    limited: u64,
 }
 
 impl Counts {
+    /// What to tell, and whether it is bad.
+    fn describe(&self, code: Option<i32>) -> (String, bool) {
+        let Self {
+            infected,
+            scanned,
+            limited,
+        } = self;
+        let mut text = match (infected, limited, code) {
+            (0, 0, Some(0)) => format!("Clean. {scanned} files scanned"),
+            (0, _, Some(0 | 1)) => format!("Nothing found in {scanned} files"),
+            (0, _, _) => format!("Nothing found in {scanned} files. Some couldn't be read"),
+            _ => format!("{infected} infected of {scanned} files"),
+        };
+        if *limited > 0 {
+            text += &format!(". {limited} too large to check fully");
+        }
+        (text, *infected > 0)
+    }
+
     /// The last ones count: a file's name could look like an earlier one.
     fn of(lines: &[String]) -> Option<Self> {
         let count = |name: &str| {
@@ -124,9 +141,20 @@ impl Counts {
             let number = lines.find_map(|line| line.strip_prefix(name))?;
             number.trim().parse().ok()
         };
+        let found = lines.iter().filter_map(|line| line.strip_suffix(" FOUND"));
+        let is_limited = |line: &&str| {
+            let name = line.rsplit(": ").next();
+            name.is_some_and(|name| name.starts_with(LIMITED))
+        };
+        let (limited, others): (Vec<&str>, Vec<&str>) = found.partition(is_limited);
+        let infected: u64 = count("Infected files:")?;
+        let limited = limited.len() as u64;
         Some(Self {
-            infected: count("Infected files:")?,
+            // A file's name can have lines that look like limited ones, which must not hide
+            // what was found.
+            infected: infected.saturating_sub(limited).max(others.len() as u64),
             scanned: count("Scanned files:")?,
+            limited,
         })
     }
 }
@@ -153,12 +181,24 @@ pub fn update() -> Result<()> {
             "{service} isn't running. Turn it on with: sudo systemctl enable --now {service}"
         );
         notify("ClamAV", &text, true);
-    } else if status(&["pkexec", "systemctl", "reload", service])? {
+    } else if status(&["pkexec", "systemctl", again(service), service])? {
         notify("ClamAV", "Checking for new virus definitions", false);
     } else {
         notify("ClamAV", "Couldn't update the virus definitions", true);
     }
     Ok(())
+}
+
+/// How to have the service check now. It also does as it starts, and not every
+/// distribution's can be reloaded.
+fn again(service: &str) -> &'static str {
+    let words = ["show", "--property=CanReload", "--value", service];
+    let answer = Command::new("systemctl").args(words).output();
+    if answer.is_ok_and(|answer| answer.stdout.trim_ascii() == b"yes") {
+        "reload"
+    } else {
+        "restart"
+    }
 }
 
 fn notify(title: &str, text: &str, is_bad: bool) {
@@ -199,6 +239,7 @@ mod tests {
         let expected = Counts {
             infected: 2,
             scanned: 31,
+            limited: 0,
         };
         assert_eq!(Counts::of(&lines(text)), Some(expected));
         assert_eq!(Counts::of(&[]), None);

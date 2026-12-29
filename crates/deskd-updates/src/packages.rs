@@ -1,8 +1,9 @@
 //! What can be updated, what is held, and what the ticks mean.
 
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io;
+use std::fs::{self, File};
+use std::time::{Duration, Instant};
+use std::{io, thread};
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -14,6 +15,20 @@ pub const TIMER: &str = "deskd-updates.timer";
 const AUTOMATIC: &str = "deskd-updates.service";
 /// What system/deskd-updates installs with.
 const MANUAL: &str = "deskd-update.service";
+
+/// `is_running` takes the lock for a moment, which must not stop an update.
+const LOCK_TIME: Duration = Duration::from_millis(500);
+
+/// What the keys of Flatpaks start with that are only installed for the user.
+const OF_USER: &str = "user:";
+
+/// The option for the installation that a Flatpak's key is about, and its ref.
+pub(crate) fn installation(key: &str) -> (&'static str, &str) {
+    match key.strip_prefix(OF_USER) {
+        Some(name) => ("--user", name),
+        None => ("--system", key),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Source {
@@ -43,7 +58,7 @@ impl Source {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Package {
     pub source: Source,
-    /// The name of a package, or a Flatpak ref.
+    /// The name of a package, or a Flatpak ref, with "user:" before the user's own.
     pub key: String,
     pub label: String,
     pub held: bool,
@@ -179,18 +194,30 @@ impl<P: Programs> Updates<P> {
         if source == Source::System {
             return self.held_system();
         }
-        let text = self.text(&["flatpak", "mask", "--system"]);
-        let text = text.unwrap_or_default();
-        let lines = text.lines().map(str::trim).filter(|line| {
-            let is_ref = line.starts_with("app/") || line.starts_with("runtime/");
-            is_ref && !line.contains(char::is_whitespace)
-        });
-        lines.map(|line| (line.to_owned(), true)).collect()
+        let mut held = Held::new();
+        for start in ["", OF_USER] {
+            let text = self.text(&["flatpak", "mask", installation(start).0]);
+            let text = text.unwrap_or_default();
+            let lines = text.lines().map(str::trim).filter(|line| {
+                let is_ref = line.starts_with("app/") || line.starts_with("runtime/");
+                is_ref && !line.contains(char::is_whitespace)
+            });
+            held.extend(lines.map(|line| (format!("{start}{line}"), true)));
+        }
+        held
     }
 
     fn pending_flatpak(&self) -> Option<Pending> {
+        let mut pending = self.pending_flatpak_in("")?;
+        pending.extend(self.pending_flatpak_in(OF_USER)?);
+        Some(pending)
+    }
+
+    /// Of one installation, given as what its keys start with.
+    fn pending_flatpak_in(&self, start: &str) -> Option<Pending> {
+        let option = installation(start).0;
         let columns = "--columns=ref,commit,name,version";
-        let text = self.text(&["flatpak", "remote-ls", "--updates", columns])?;
+        let text = self.text(&["flatpak", "remote-ls", option, "--updates", columns])?;
         let mut pending = Pending::new();
         for line in text.lines() {
             let mut fields = line.split('\t').chain(["", "", "", ""]);
@@ -201,13 +228,17 @@ impl<P: Programs> Updates<P> {
             }
             // Refs from OCI remotes (fedora) are always listed, because their local commit
             // differs from the remote one. The Alt-id holds the remote commit.
-            let info = self.text(&["flatpak", "info", key]).unwrap_or_default();
+            let info = self.text(&["flatpak", "info", option, key]);
+            let info = info.unwrap_or_default();
             let mut lines = info.lines().map(str::trim);
             let remote = lines.find_map(|line| line.strip_prefix("Alt-id: "));
             if !remote.is_some_and(|remote| remote.starts_with(commit)) {
                 let label = format!("{name}  {version}");
-                let label = label.trim_end().to_owned();
-                pending.insert(key.to_owned(), Waiting::new(label));
+                let mut label = label.trim_end().to_owned();
+                if start == OF_USER {
+                    label += " (user)";
+                }
+                pending.insert(format!("{start}{key}"), Waiting::new(label));
             }
         }
         Some(pending)
@@ -264,11 +295,30 @@ impl<P: Programs> Updates<P> {
 
     /// The lock, which lasts until it is dropped. None: an update has it.
     pub(crate) fn lock(&self) -> io::Result<Option<Lock>> {
-        let file = File::create(&self.lock)?;
+        if let Some(folder) = self.lock.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let file = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&self.lock)?;
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => Ok(Some(Lock(file))),
             Err(Errno::WOULDBLOCK) => Ok(None),
             Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The lock, also if something else has it for only a moment.
+    pub(crate) fn lock_soon(&self) -> io::Result<Option<Lock>> {
+        let start = Instant::now();
+        loop {
+            let lock = self.lock()?;
+            if lock.is_some() || start.elapsed() >= LOCK_TIME {
+                return Ok(lock);
+            }
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -362,14 +412,18 @@ mod tests {
     fn flatpak_skips_what_is_current() {
         let (_folder, updates) = updates();
         let say = |command, text: &str| updates.programs.say(command, text);
+        say("remote-ls --user", "");
         say(
             "remote-ls",
             "app/o.Same/x/s\taaa1\tSame\t1\napp/o.New/x/s\tbbb2\tNew\t2\n\
              runtime/o.No/x/s\tccc3\tNoAlt\t\napp/o.None/x/s\t\tNone\t1\n",
         );
-        say("info app/o.Same", "  Commit: zzz\n  Alt-id: aaa1999\n");
-        say("info app/o.New", "  Alt-id: zzz999\n");
-        say("mask", "Masked:\n  runtime/o.No/x/s\n");
+        say(
+            "info --system app/o.Same",
+            "  Commit: zzz\n  Alt-id: aaa1999\n",
+        );
+        say("info --system app/o.New", "  Alt-id: zzz999\n");
+        say("mask --system", "Masked:\n  runtime/o.No/x/s\n");
         assert_eq!(
             updates.available(Flatpak).unwrap(),
             [
@@ -379,6 +433,30 @@ mod tests {
         );
         let held = updates.all_held();
         assert_eq!((held.len(), held[0].ticked), (1, false));
+    }
+
+    #[test]
+    fn flatpaks_of_the_user_have_holds_of_their_own() {
+        let (_folder, updates) = updates();
+        let say = |command, text: &str| updates.programs.say(command, text);
+        say("remote-ls --system", "app/o.A/x/s\tb2\tA\t2\n");
+        say(
+            "remote-ls --user",
+            "app/o.A/x/s\tb2\tA\t2\napp/o.B/x/s\tb2\tB\t2\n",
+        );
+        say("mask --system", "");
+        say("mask --user", "Masked:\n  app/o.A/x/s\n");
+        assert_eq!(
+            updates.available(Flatpak).unwrap(),
+            [
+                package(Flatpak, "app/o.A/x/s", "A  2", false),
+                package(Flatpak, "user:app/o.A/x/s", "A  2 (user)", true),
+                package(Flatpak, "user:app/o.B/x/s", "B  2 (user)", false),
+            ]
+        );
+        let held = updates.all_held();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].key, "user:app/o.A/x/s");
     }
 
     #[test]
@@ -444,5 +522,19 @@ mod tests {
         let _copy = lock.0.try_clone().unwrap();
         drop(lock);
         assert!(!updates.is_running());
+    }
+
+    #[test]
+    fn asking_whether_an_update_runs_does_not_stop_one() {
+        let (_folder, updates) = updates();
+        // As while `is_running` looks, but for longer.
+        let looking = updates.lock().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                drop(looking);
+            });
+            assert!(updates.lock_soon().unwrap().is_some());
+        });
     }
 }

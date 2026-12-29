@@ -25,7 +25,7 @@ impl Process {
         self.id() == other.id()
     }
 
-    fn id(&self) -> (i32, u64) {
+    pub fn id(&self) -> (i32, u64) {
         (self.pid, self.start)
     }
 

@@ -18,7 +18,7 @@ use deskd_ui::{gio, glib};
 use crate::monitor::{self, Field, Monitor, State, choices, choose};
 use crate::rule::Rules;
 use crate::store::Store;
-use crate::trial::{APPLIED, CONFIRM_TIME, DONE, KEEP, PROBLEM, Then, Trial};
+use crate::trial::{APPLIED, CONFIRM_TIME, DONE, KEEP, PROBLEM, SAVED, Then, Trial, UNSAVED};
 
 const CHECK: Duration = Duration::from_secs(2);
 
@@ -407,6 +407,13 @@ impl DisplayMenu {
                     PROBLEM => {
                         menu.outcome.replace(format!("Undone: {}", clean(details)));
                     }
+                    SAVED => {
+                        menu.outcome.replace("Saved".into());
+                    }
+                    UNSAVED => {
+                        menu.outcome
+                            .replace(format!("Not saved: {}", clean(details)));
+                    }
                     DONE => break,
                     _ => {}
                 }
@@ -473,12 +480,9 @@ impl DisplayMenu {
     /// Tell the process, which undoes the change once its input is closed.
     fn answer(&self, keep: bool) {
         if let Some(trial) = &*self.trial.borrow() {
-            if keep {
-                self.outcome.replace("Saved".into());
-                if let Some(input) = trial.program.stdin_pipe() {
-                    // If it has ended already, it has undone the change.
-                    let _ = input.write_all(format!("{KEEP}\n").as_bytes(), gio::Cancellable::NONE);
-                }
+            if keep && let Some(input) = trial.program.stdin_pipe() {
+                // If the time is up already, it undoes the change. It tells how it ended.
+                let _ = input.write_all(format!("{KEEP}\n").as_bytes(), gio::Cancellable::NONE);
             }
             close_input(&trial.program);
         } else {

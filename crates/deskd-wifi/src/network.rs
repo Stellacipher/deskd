@@ -96,7 +96,8 @@ pub struct AccessPoint {
     pub security: Security,
 }
 
-/// All access points with one name, as its strongest one.
+/// All access points with one name, as its strongest one. Open ones are a network of their
+/// own, as anyone can give theirs the name of a protected one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Network {
     pub ssid: Vec<u8>,
@@ -107,14 +108,21 @@ pub struct Network {
     pub point: String,
 }
 
+impl Network {
+    pub fn is_open(&self) -> bool {
+        self.security == Security::Open
+    }
+}
+
 /// Hidden ones are left out.
 pub fn group(points: Vec<AccessPoint>) -> Vec<Network> {
-    let mut found: BTreeMap<Vec<u8>, Network> = BTreeMap::new();
+    let mut found: BTreeMap<(Vec<u8>, bool), Network> = BTreeMap::new();
     for point in points {
         if point.ssid.iter().all(|byte| *byte == 0) {
             continue;
         }
-        let network = found.entry(point.ssid.clone()).or_insert(Network {
+        let key = (point.ssid.clone(), point.security == Security::Open);
+        let network = found.entry(key).or_insert(Network {
             ssid: point.ssid,
             strength: 0,
             security: point.security,
@@ -194,6 +202,23 @@ mod tests {
         let home = &networks[1];
         assert_eq!((home.strength, home.point.as_str()), (70, "2"));
         assert_eq!(home.bands, [(Band::Two, 40), (Band::Five, 70)].into());
+    }
+
+    #[test]
+    fn an_open_network_does_not_stand_in_for_a_protected_one() {
+        let twin = AccessPoint {
+            security: Security::Open,
+            ..point(b"Cafe", 95, 2412, "twin")
+        };
+        let networks = group(vec![point(b"Cafe", 40, 2412, "real"), twin]);
+        let found: Vec<_> = networks
+            .iter()
+            .map(|network| (network.security, network.point.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [(Security::Password, "real"), (Security::Open, "twin")]
+        );
     }
 
     #[test]

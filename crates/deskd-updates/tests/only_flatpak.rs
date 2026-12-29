@@ -11,7 +11,7 @@ fn only_flatpak() {
     desk.program("dnf5", "");
     desk.program(
         "flatpak",
-        r#"case "$1" in remote-ls) printf 'app/o.New/x/s\tbbb2\tNew App\t2\n';; esac"#,
+        r#"case "$*" in *remote-ls*--system*) printf 'app/o.New/x/s\tbbb2\tNew App\t2\n';; esac"#,
     );
     desk.program("systemctl", "");
     desk.add::<UpdatesMenu>();

@@ -1,6 +1,6 @@
 //! Holds every menu and shows one at a time.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,6 +9,7 @@ use std::time::Instant;
 use std::{env, fs};
 
 use deskd_core::config::{self, ConfigError};
+use deskd_core::hypr::Hypr;
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::gio;
 use gtk4::glib::{self, translate::IntoGlib};
@@ -30,6 +31,8 @@ const DEFAULT_BAR_HEIGHT: i32 = 29;
 
 pub struct Host {
     context: Context,
+    /// As of the last opening.
+    place: Cell<Place>,
     look: RefCell<Look>,
     style: Style,
     menus: RefCell<Vec<Rc<Entry>>>,
@@ -78,6 +81,28 @@ trait AnyMenu {
     fn wheel(&self, by: i32);
     fn fit(&self, look: &Look);
     fn reload(&self) -> Result<(), ConfigError>;
+}
+
+/// The screen that menus open on.
+#[derive(Clone, Copy)]
+struct Place {
+    width: i32,
+    height: i32,
+    /// The space that the bar takes at the top.
+    bar_height: i32,
+}
+
+impl Place {
+    fn now(hypr: Option<&Hypr>) -> Self {
+        let (screen, bar_height) = hypr.map_or((None, DEFAULT_BAR_HEIGHT), Hypr::place);
+        let (width, height) =
+            screen.map_or_else(first_screen, |screen| (screen.width, screen.height));
+        Self {
+            width,
+            height,
+            bar_height,
+        }
+    }
 }
 
 struct Loaded<M: Menu> {
@@ -165,6 +190,7 @@ impl Host {
         let style = Style::new(context.paths.user_config.join("waybar/colors.css"));
         style.refresh(&look);
         let host = Rc::new(Self {
+            place: Cell::new(Place::now(context.hypr.as_ref())),
             context,
             look: RefCell::new(look),
             style,
@@ -194,7 +220,7 @@ impl Host {
         menu.build(&card);
         self.style.add(M::CSS);
         self.style.refresh(&look);
-        window.resize(&look, self.screen().0);
+        window.resize(&look, self.place.get().width);
         menu.fit(&look);
         self.connect(&window);
         window.prepare();
@@ -281,7 +307,8 @@ impl Host {
     /// Use another look, also for the menu that is open.
     pub fn set_look(&self, look: Look) {
         self.style.refresh(&look);
-        let width = self.screen().0;
+        self.look_at_screen();
+        let width = self.place.get().width;
         for menu in &*self.menus.borrow() {
             menu.window.resize(&look, width);
             menu.menu.fit(&look);
@@ -307,21 +334,15 @@ impl Host {
         if let Some(open) = self.entry() {
             let look = self.look();
             open.menu.fit(&look);
-            open.card.fit(&look, self.screen().1 - self.bar_height());
+            let place = self.place.get();
+            open.card.fit(&look, place.height - place.bar_height);
         }
     }
 
-    /// The size of the screen that menus open on.
-    fn screen(&self) -> (i32, i32) {
-        let hypr = self.context.hypr.as_ref();
-        let screens = hypr.and_then(|hypr| hypr.screens().ok());
-        let focused = screens.into_iter().flatten().find(|screen| screen.focused);
-        focused.map_or_else(first_screen, |screen| (screen.width, screen.height))
-    }
-
-    fn bar_height(&self) -> i32 {
-        let hypr = self.context.hypr.as_ref();
-        hypr.map_or(DEFAULT_BAR_HEIGHT, |hypr| hypr.bar_height())
+    /// Ask Hyprland where menus open. Drawing waits for it, so this is only for when that
+    /// may have changed.
+    fn look_at_screen(&self) {
+        self.place.set(Place::now(self.context.hypr.as_ref()));
     }
 
     /// Pass on every new look, starting with the one in look.toml now.
@@ -443,12 +464,14 @@ impl Host {
         close_rofi();
         self.style.refresh(&self.look.borrow());
         menu.card.set_status("");
-        menu.window.resize(&self.look.borrow(), self.screen().0);
+        self.look_at_screen();
+        let place = self.place.get();
+        menu.window.resize(&self.look.borrow(), place.width);
         self.current.replace(Some(menu.clone()));
         self.set_search(&menu, "");
         menu.menu.opened();
         let host = Rc::downgrade(self);
-        menu.window.show(self.bar_height(), move || {
+        menu.window.show(place.bar_height, move || {
             if let Some(host) = host.upgrade() {
                 host.fit();
                 host.scroll_to_selected();
@@ -540,6 +563,7 @@ impl Host {
     }
 
     pub(crate) fn show_again(&self) {
+        self.look_at_screen(); // it can be another one now
         if let Some(menu) = self.entry() {
             menu.window.window.set_visible(false);
             menu.window.window.set_visible(true);

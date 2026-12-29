@@ -3,8 +3,10 @@
 //! or Delete. Typing finds others.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -15,7 +17,7 @@ use deskd_ui::gtk4::prelude::*;
 use deskd_ui::gtk4::{
     Align, Box, Button, EventControllerMotion, GestureClick, Label, Orientation, ProgressBar,
 };
-use deskd_ui::jobs::{Timer, after, every};
+use deskd_ui::jobs::{Timer, after, background, every};
 use deskd_ui::list::{Height, List, scroll_to};
 use deskd_ui::menu::{Card, Context, Menu, NoSettings};
 use deskd_ui::rows::{Row, set_class, text_label};
@@ -42,17 +44,39 @@ const HINT: &str = "Select a process to end it";
 
 /// What a menu is about.
 pub trait Subject: 'static {
+    /// What is read from the system.
+    type Data: Send + 'static;
+
     const NAME: &'static str;
     const TITLE: &'static str;
-    /// The time from opening to the first update.
+    /// The time from the first reading to the next.
     const FIRST: Duration;
 
     fn new(root: &Path) -> Self;
     /// Add what goes between the bar and the processes.
     fn build(&self, card: &Card);
-    /// What to show as the menu opens.
-    fn start(&self) -> Result<Reading>;
-    fn read(&self) -> Result<Reading>;
+    /// Runs on another thread, as it can take a while.
+    fn read(root: &Path) -> Result<Self::Data>;
+    fn processes(data: &Self::Data) -> &[Process];
+    /// What to show at the first reading after opening.
+    fn start(&self, data: Self::Data) -> Reading;
+    fn update(&self, data: Self::Data) -> Reading;
+}
+
+/// The names to show for processes, by their ids, with the names that the kernel had.
+type Names = HashMap<(i32, u64), (String, String)>;
+
+/// Name these processes. Known names stay, so that only new processes are looked at.
+fn names(root: &Path, processes: &[Process], known: &Names) -> Names {
+    let name = |process: &Process| {
+        let known = known.get(&process.id());
+        let known = known.filter(|(name, _)| *name == process.name).cloned();
+        known.unwrap_or_else(|| (process.name.clone(), process_label(root, process)))
+    };
+    let names = processes
+        .iter()
+        .map(|process| (process.id(), name(process)));
+    names.collect()
 }
 
 pub struct Reading {
@@ -91,6 +115,9 @@ pub struct SystemMenu<S: Subject> {
     button: Button,
     /// All processes at the last reading, with how much they use.
     all: RefCell<Vec<(String, Process)>>,
+    names: RefCell<Arc<Names>>,
+    /// Counts the openings, so that a reading for an earlier one doesn't matter.
+    opening: Cell<u32>,
     search: RefCell<String>,
     /// Whether it says that nothing was found.
     is_missing: Cell<bool>,
@@ -130,6 +157,8 @@ impl<S: Subject> Menu for SystemMenu<S> {
             status: detail(),
             button,
             all: RefCell::default(),
+            names: RefCell::default(),
+            opening: Cell::default(),
             search: RefCell::default(),
             is_missing: Cell::default(),
             shown: RefCell::default(),
@@ -200,26 +229,22 @@ impl<S: Subject> Menu for SystemMenu<S> {
         self.pointer_on_list.set(false);
         self.shown.take();
         self.all.take();
+        self.names.take();
         self.search.take();
         if let Some(list) = &*self.list.borrow() {
             list.to_top();
         }
         self.select(None, HINT);
-        self.show(self.subject.start());
-        let menu = self.this.clone();
-        self.updates.replace(Some(after(S::FIRST, move || {
-            let Some(this) = menu.upgrade() else { return };
-            this.update();
-            this.updates.replace(Some(every(UPDATE, move || {
-                if let Some(menu) = menu.upgrade() {
-                    menu.update();
-                }
-            })));
-        })));
+        self.total.set_text("…");
+        self.bar.set_fraction(0.0);
+        self.show_processes();
+        self.opening.set(self.opening.get().wrapping_add(1));
+        self.read(true);
     }
 
     fn closed(&self) {
         self.updates.take();
+        self.opening.set(self.opening.get().wrapping_add(1));
         self.set_stage(Stage::Idle); // so that nothing happens while it is closed
     }
 
@@ -238,10 +263,7 @@ impl<S: Subject> Menu for SystemMenu<S> {
         }
         self.shown.take();
         self.show_processes();
-        if self.shown.borrow().is_empty() && !self.all.borrow().is_empty() {
-            self.select(None, "Nothing found");
-            self.is_missing.set(true);
-        }
+        self.note_missing();
     }
 
     fn key(&self, _: Option<&Row>, key: Key) -> bool {
@@ -282,8 +304,42 @@ impl<S: Subject> SystemMenu<S> {
         list.add_controller(motion);
     }
 
-    fn update(&self) {
-        self.show(self.subject.read());
+    /// Read everything on another thread, show it, and do so again after a while.
+    fn read(&self, is_first: bool) {
+        let (root, known) = (self.root.clone(), self.names.borrow().clone());
+        let (menu, opening) = (self.this.clone(), self.opening.get());
+        background(
+            move || {
+                let data = S::read(&root)?;
+                let names = names(&root, S::processes(&data), &known);
+                anyhow::Ok((data, names))
+            },
+            move |result| {
+                let menu = menu.upgrade();
+                let Some(menu) = menu.filter(|menu| menu.opening.get() == opening) else {
+                    return;
+                };
+                menu.update(result.map(|(data, names)| {
+                    menu.names.replace(Arc::new(names));
+                    if is_first {
+                        menu.subject.start(data)
+                    } else {
+                        menu.subject.update(data)
+                    }
+                }));
+                let this = menu.this.clone();
+                let time = if is_first { S::FIRST } else { UPDATE };
+                menu.updates.replace(Some(after(time, move || {
+                    if let Some(menu) = this.upgrade() {
+                        menu.read(false);
+                    }
+                })));
+            },
+        );
+    }
+
+    fn update(&self, reading: Result<Reading>) {
+        self.show(reading);
         let ended = |process: &Process| !control::is_running(&self.root, process);
         let selected = self.selected.borrow().clone();
         if selected.as_ref().is_some_and(ended) && self.stage.get().0 != Stage::Ending {
@@ -304,8 +360,28 @@ impl<S: Subject> SystemMenu<S> {
         self.bar.set_fraction(percent / 100.0);
         set_class(&self.bar, "hot", (80.0..92.0).contains(&percent));
         set_class(&self.bar, "critical", percent >= 92.0);
-        self.all.replace(reading.processes);
+        let had_none = self.all.replace(reading.processes).is_empty();
         self.show_processes();
+        if had_none {
+            self.note_missing(); // the search can be older than the first processes
+        }
+    }
+
+    /// Tell if the search finds nothing.
+    fn note_missing(&self) {
+        if self.shown.borrow().is_empty() && !self.all.borrow().is_empty() {
+            self.select(None, "Nothing found");
+            self.is_missing.set(true);
+        }
+    }
+
+    fn name(&self, process: &Process) -> String {
+        let names = self.names.borrow();
+        let known = names.get(&process.id());
+        known.map_or_else(
+            || process_label(&self.root, process),
+            |(_, name)| name.clone(),
+        )
     }
 
     /// The list keeps its order while it is in use, and what ended in it is dimmed.
@@ -330,7 +406,7 @@ impl<S: Subject> SystemMenu<S> {
         for (row, (amount, process)) in self.rows.iter().zip(&rows) {
             // One that ended keeps the name it had.
             if amount.is_some() {
-                row.name.set_text(&process_label(&self.root, process));
+                row.name.set_text(&self.name(process));
             }
             row.pid.set_text(&process.pid.to_string());
             row.amount.set_text(amount.as_deref().unwrap_or("–"));
@@ -347,7 +423,7 @@ impl<S: Subject> SystemMenu<S> {
     /// Whether the search is for this process, by its name or number.
     fn is_wanted(&self, process: &Process) -> bool {
         let search = self.search.borrow();
-        let text = || format!("{} {}", process_label(&self.root, process), process.pid);
+        let text = || format!("{} {}", self.name(process), process.pid);
         search.is_empty() || has_words(&text(), &search)
     }
 
@@ -392,7 +468,7 @@ impl<S: Subject> SystemMenu<S> {
         let mut text = note.to_owned();
         let mut blocker = None;
         if let Some(process) = &process {
-            let name = process_label(&self.root, process);
+            let name = self.name(process);
             text = format!("{name}, {}", process.pid);
             self.selected_name.replace(name);
             blocker = control::blocker(&self.root, process);

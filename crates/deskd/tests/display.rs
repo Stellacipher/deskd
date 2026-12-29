@@ -96,13 +96,20 @@ impl Trial {
         let mut input = self.process.stdin.take().unwrap();
         input.write_all(answer.as_bytes()).unwrap();
         drop(input);
-        self.end()
+        self.end_with(match answer {
+            "keep\n" => "saved\t\ndone\t\n",
+            _ => "done\t\n",
+        })
     }
 
-    fn end(mut self) -> (Vec<String>, String) {
+    fn end(self) -> (Vec<String>, String) {
+        self.end_with("done\t\n")
+    }
+
+    fn end_with(mut self, expected: &str) -> (Vec<String>, String) {
         let mut rest = String::new();
         self.output.read_to_string(&mut rest).unwrap();
-        assert_eq!(rest, "done\t\n");
+        assert_eq!(rest, expected);
         assert!(self.process.wait().unwrap().success());
         (self.modes(), self.read(".config/deskd/display.toml"))
     }
@@ -114,6 +121,18 @@ const SAVED: &str = "[\"desc:Maker\"]\nmode = \"1920x1080@144.00\"\n";
 fn keeps_a_change() {
     let trial = Trial::start("Save", |_| {});
     assert_eq!(trial.answer("keep\n"), (vec![], SAVED.into()));
+}
+
+#[test]
+fn tells_that_a_change_was_not_saved() {
+    let mut trial = Trial::start("Save", |_| {});
+    assert_eq!(trial.line(), "applied\t\n");
+    fs::write(trial.home.path().join(".config"), "in the way").unwrap();
+    let mut input = trial.process.stdin.take().unwrap();
+    input.write_all(b"keep\n").unwrap();
+    let line = trial.line();
+    assert!(line.starts_with("unsaved\t") && line.len() > 9, "{line:?}");
+    trial.end();
 }
 
 #[test]

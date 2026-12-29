@@ -51,6 +51,15 @@ impl Compositor {
             .collect()
     }
 
+    /// The queries since the last call to this or `commands`, such as "monitors".
+    pub fn queries(&self) -> Vec<String> {
+        let mut asked = self.asked.lock().unwrap();
+        let asked = asked.drain(..);
+        asked
+            .filter_map(|text| text.strip_prefix("j/").map(str::to_owned))
+            .collect()
+    }
+
     /// Start answering on the socket in this folder.
     pub fn listen(&self, folder: &std::path::Path) -> Hypr {
         let listener = UnixListener::bind(folder.join(".socket.sock")).unwrap();

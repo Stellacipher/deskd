@@ -107,9 +107,14 @@ pub fn switch(paths: &Paths, hypr: Option<&Hypr>, name: &str) -> Result<()> {
         bail!("no theme \"{name}\"; the themes are: {}", names.join(", "));
     };
     let in_config = |path: &str| paths.user_config.join(path);
-    let sheet = in_config(&format!("waybar/colors-{name}.css"));
-    if !sheet.is_file() {
-        bail!("{} is missing", sheet.display());
+    for file in [
+        format!("waybar/colors-{name}.css"),
+        format!("hypr/themes/{name}.lua"),
+    ] {
+        let file = in_config(&file);
+        if !file.is_file() {
+            bail!("{} is missing", file.display());
+        }
     }
 
     let look = config::load::<Look>(&Look::file(paths))?;
@@ -140,6 +145,9 @@ pub fn switch(paths: &Paths, hypr: Option<&Hypr>, name: &str) -> Result<()> {
     let hooked = run_hooks(paths, name, theme);
     let reloaded = match reloaded {
         Some(Err(error)) => Err(anyhow!("Hyprland didn't reload: {error}")),
+        Some(Ok(reply)) if reply.trim() != "ok" => {
+            Err(anyhow!("Hyprland didn't reload: {}", reply.trim()))
+        }
         _ => Ok(()),
     };
     let problems: Vec<String> = [restored, reloaded, hooked]
@@ -245,6 +253,13 @@ mod tests {
         let problem = switch(&paths, None, "b").unwrap_err().to_string();
         assert!(problem.contains("the themes are: a"), "{problem}");
         assert!(switch(&paths, None, "a").is_err());
+        let sheet = paths.user_config.join("waybar/colors-a.css");
+        config::write_atomic(&sheet, "").unwrap();
+        let problem = switch(&paths, None, "a").unwrap_err().to_string();
+        assert!(
+            problem.contains("hypr/themes/a.lua is missing"),
+            "{problem}"
+        );
         assert_eq!(current(&paths).as_deref(), Some("old"));
         assert!(!Look::file(&paths).exists());
     }

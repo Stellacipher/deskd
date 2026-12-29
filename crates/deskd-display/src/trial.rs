@@ -31,6 +31,9 @@ pub const KEEP: &str = "keep";
 /// What the menu gets to read: one of these, and a tab before any details.
 pub const APPLIED: &str = "applied";
 pub const PROBLEM: &str = "problem";
+/// It was kept, and saving it worked or failed.
+pub const SAVED: &str = "saved";
+pub const UNSAVED: &str = "unsaved";
 pub const DONE: &str = "done";
 
 #[derive(Deserialize, Serialize)]
@@ -94,8 +97,13 @@ pub fn run(paths: &Paths, trial: &str) -> Result<()> {
             Then::Forget => store.save(&trial.key, None),
             Then::LeaveIt => Ok(()),
         };
-        if let Err(error) = saved {
-            notify("Display settings not saved", &format!("{error:#}"));
+        match saved {
+            Ok(()) => say(SAVED, ""),
+            Err(error) => {
+                let problem = format!("{error:#}");
+                say(UNSAVED, &problem);
+                notify("Display settings not saved", &problem);
+            }
         }
     } else if let Err(problem) = apply(&hypr, &trial, &trial.old) {
         notify("Could not restore the display", &problem);

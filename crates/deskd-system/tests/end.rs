@@ -34,7 +34,8 @@ fn ending_a_process() {
     desk.wait("the script", || desk.path("ready").exists());
 
     desk.open("memory");
-    assert!(desk.shows("Cache ") && desk.shows("Select a process to end it"));
+    desk.wait("the memory", || desk.shows("Cache "));
+    assert!(desk.shows("Select a process to end it"));
     assert!(!button(&desk, "End task"));
     desk.type_text(&tag());
     desk.wait("both scripts", || rows(&desk) == 2);

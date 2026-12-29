@@ -9,13 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use deskd_core::hypr::{Bar, Hypr};
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use deskd_core::hypr::{Bar, Hypr, Screen};
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::process::{Pid, Signal, kill_process};
+use serde_json::Value;
 
 /// Hyprland's events after which there may be a fullscreen window, or none any more.
 /// deskd sends "custom" when the reveal is turned on or off.
-const EVENTS: [&[u8]; 8] = [
+/// The bar can also move, or be another one.
+const EVENTS: [&[u8]; 13] = [
     b"fullscreen",
     b"workspace",
     b"workspacev2",
@@ -24,12 +26,16 @@ const EVENTS: [&[u8]; 8] = [
     b"closewindow",
     b"movewindowv2",
     b"custom",
+    b"openlayer",
+    b"closelayer",
+    b"monitoraddedv2",
+    b"monitorremoved",
+    b"configreloaded",
 ];
 /// How often to look at the pointer.
-const LOOK: Timespec = Timespec {
-    tv_sec: 0,
-    tv_nsec: 100_000_000,
-};
+const LOOK: Duration = Duration::from_millis(100);
+/// How long the places of the bars count during that, if no event says that they changed.
+const FRESH: Duration = Duration::from_secs(2);
 
 /// How close to the top edge the pointer must get.
 const EDGE: i32 = 2;
@@ -111,59 +117,117 @@ fn follow(hypr: &Hypr) -> io::Result<()> {
     let mut events = hypr.events()?;
     let mut unfinished = Vec::new();
     let mut signals = Signals::default();
-    let mut fullscreen = is_fullscreen(hypr)?;
+    let mut desktop = Desktop::read(hypr)?;
     loop {
         let reveal = REVEAL.load(Ordering::Relaxed);
-        let mut look = false;
-        if let Some((bar, pointer)) = look_at_bar(hypr)? {
+        // The pointer matters only then.
+        let is_edge_watched = desktop.fullscreen && reveal;
+        let pointer = if is_edge_watched {
+            Some(pointer(hypr)?)
+        } else {
+            None
+        };
+        let mut is_changing = false;
+        if let Some((bar, height)) = desktop.bar(pointer) {
             let wanted = should_show(Situation {
-                fullscreen,
+                fullscreen: desktop.fullscreen,
                 reveal,
                 visible: bar.visible,
-                pointer,
+                pointer: height,
                 bottom: bar.bottom,
             });
             if signals.needed(bar.visible, wanted, Instant::now()) {
                 toggle(bar.pid);
             }
-            look = wanted != bar.visible || (fullscreen && reveal);
+            is_changing = wanted != bar.visible;
         }
-        let mut wait = [PollFd::new(&events, PollFlags::IN)];
-        let ready = rustix::io::retry_on_intr(|| poll(&mut wait, look.then_some(&LOOK)))?;
-        if ready > 0 {
-            match read_events(&mut events, &mut unfinished)? {
-                None => return Ok(()),
-                Some(true) => fullscreen = is_fullscreen(hypr)?,
-                Some(false) => {}
+        let next = (is_changing || is_edge_watched).then(|| Instant::now() + LOOK);
+        match wait(&mut events, &mut unfinished, next)? {
+            None => return Ok(()),
+            Some(is_new) => {
+                if is_new || is_changing || desktop.read.elapsed() >= FRESH {
+                    desktop = Desktop::read(hypr)?;
+                }
             }
         }
     }
 }
 
-fn is_fullscreen(hypr: &Hypr) -> io::Result<bool> {
-    Ok(hypr.query("activeworkspace")?["hasfullscreen"] == true)
+/// Wait for an event of interest, or until a time. Returns whether one came, or None once
+/// Hyprland is gone.
+fn wait(
+    events: &mut UnixStream,
+    unfinished: &mut Vec<u8>,
+    until: Option<Instant>,
+) -> io::Result<Option<bool>> {
+    loop {
+        let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+        let time = left.map(|left| left.try_into().expect("a short time"));
+        let mut wait = [PollFd::new(&*events, PollFlags::IN)];
+        let ready = rustix::io::retry_on_intr(|| poll(&mut wait, time.as_ref()))?;
+        if ready > 0 {
+            match read_events(events, unfinished)? {
+                Some(false) => {}
+                other => return Ok(other),
+            }
+        }
+        // Also if other events keep coming.
+        if left.is_some_and(|left| ready == 0 || left.is_zero()) {
+            return Ok(Some(false));
+        }
+    }
 }
 
-/// The bar on the screen that has the pointer, or else on any, and the pointer's place.
-/// Both are measured from the top of that screen.
-fn look_at_bar(hypr: &Hypr) -> io::Result<Option<(Bar, i32)>> {
-    let (layers, mut screens) = (hypr.query("layers")?, hypr.screens()?);
+/// The screens and their bars, which are read again only when they may have changed.
+struct Desktop {
+    read: Instant,
+    layers: Value,
+    screens: Vec<Screen>,
+    fullscreen: bool,
+}
+
+impl Desktop {
+    fn read(hypr: &Hypr) -> io::Result<Self> {
+        let screens = hypr.screens()?;
+        Ok(Self {
+            read: Instant::now(),
+            layers: hypr.query("layers")?,
+            fullscreen: is_fullscreen(hypr, &screens)?,
+            screens,
+        })
+    }
+
+    /// The bar on the screen that has the pointer, or else on any, and the pointer's height.
+    /// Both are measured from the top of that screen.
+    fn bar(&self, pointer: Option<(i32, i32)>) -> Option<(Bar, i32)> {
+        let has_pointer = |screen: &Screen| pointer.is_some_and(|(x, y)| screen.contains(x, y));
+        let mut screens: Vec<&Screen> = self.screens.iter().collect();
+        screens.sort_by_key(|screen| !has_pointer(screen));
+        screens.into_iter().find_map(|screen| {
+            let mut bar = Bar::on(&self.layers, &screen.name)?;
+            bar.bottom -= screen.y;
+            let height = pointer.filter(|_| has_pointer(screen));
+            Some((bar, height.map_or(i32::MAX, |(_, y)| y - screen.y)))
+        })
+    }
+}
+
+/// Whether any screen shows a fullscreen window. One signal reaches the bars on all.
+fn is_fullscreen(hypr: &Hypr, screens: &[Screen]) -> io::Result<bool> {
+    let workspaces = hypr.query("workspaces")?;
+    let mut workspaces = workspaces.as_array().into_iter().flatten();
+    Ok(workspaces.any(|workspace| {
+        let id = workspace["id"].as_i64();
+        let is_shown = id.is_some() && screens.iter().any(|screen| screen.workspace == id);
+        is_shown && workspace["hasfullscreen"] == true
+    }))
+}
+
+fn pointer(hypr: &Hypr) -> io::Result<(i32, i32)> {
     let position = hypr.query("cursorpos")?;
     let at = |key: &str| i32::try_from(position[key].as_i64()?).ok();
-    let (Some(x), Some(y)) = (at("x"), at("y")) else {
-        return Err(io::Error::other("no pointer position"));
-    };
-    screens.sort_by_key(|screen| !screen.contains(x, y));
-    Ok(screens.iter().find_map(|screen| {
-        let mut bar = Bar::on(&layers, &screen.name)?;
-        bar.bottom -= screen.y;
-        let pointer = if screen.contains(x, y) {
-            y - screen.y
-        } else {
-            i32::MAX
-        };
-        Some((bar, pointer))
-    }))
+    let place = at("x").zip(at("y"));
+    place.ok_or_else(|| io::Error::other("no pointer position"))
 }
 
 /// Returns whether an event of interest came, or None once Hyprland is gone.
@@ -319,11 +383,12 @@ mod tests {
                 };
                 let screen = |name: &str, y: i64| {
                     serde_json::json!({"name": name, "focused": y > 0, "x": 0, "y": y,
-                        "width": 1280, "height": 800, "scale": 1.0, "transform": 0})
+                        "width": 1280, "height": 800, "scale": 1.0, "transform": 0,
+                        "activeWorkspace": {"id": 7}})
                 };
                 let reply = match &buffer[..length] {
                     b"j/layers" => serde_json::json!({"A": layer(2), "B": layer(802)}),
-                    b"j/activeworkspace" => serde_json::json!({"hasfullscreen": true}),
+                    b"j/workspaces" => serde_json::json!([{"id": 7, "hasfullscreen": true}]),
                     b"j/cursorpos" => {
                         serde_json::json!({"x": 5, "y": POINTER.load(Ordering::Relaxed)})
                     }
@@ -349,5 +414,92 @@ mod tests {
         bar.wait().unwrap();
         assert!(!early, "the pointer was in the middle");
         assert!(revealed, "the pointer was at the edge");
+    }
+
+    /// A Hyprland with two screens, which show the workspaces 1 and 2. The second has the
+    /// focus and the pointer, away from the edge. Returns what it was asked.
+    fn two_screens(
+        folder: &std::path::Path,
+        visible: bool,
+        fullscreen: i64,
+    ) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+        use std::io::Write;
+        let listener = std::os::unix::net::UnixListener::bind(folder.join(".socket.sock"));
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let requests = asked.clone();
+        thread::spawn(move || {
+            for mut stream in listener.unwrap().incoming().map_while(Result::ok) {
+                let mut buffer = [0; 99];
+                let length = stream.read(&mut buffer).unwrap();
+                let request = String::from_utf8_lossy(&buffer[..length]).into_owned();
+                let level = if visible { "2" } else { "1" };
+                // No process has this number, so nothing gets a signal.
+                let layers = serde_json::json!({"levels": {level: [
+                    {"namespace": "waybar", "pid": i32::MAX, "y": 0, "h": 30}]}});
+                let screen = |name: &str, x: i64, id: i64| {
+                    serde_json::json!({"name": name, "focused": id == 2, "x": x, "y": 0,
+                        "width": 1000, "height": 800, "scale": 1.0, "transform": 0,
+                        "activeWorkspace": {"id": id}})
+                };
+                let workspace =
+                    |id: i64| serde_json::json!({"id": id, "hasfullscreen": id == fullscreen});
+                let reply = match request.as_str() {
+                    "j/layers" => serde_json::json!({"A": layers, "B": layers}),
+                    "j/workspaces" => serde_json::json!([1, 2, 3].map(workspace)),
+                    "j/cursorpos" => serde_json::json!({"x": 1500, "y": 400}),
+                    _ => serde_json::json!([screen("A", 0, 1), screen("B", 1000, 2)]),
+                };
+                requests.lock().unwrap().push(request);
+                stream.write_all(reply.to_string().as_bytes()).unwrap();
+            }
+        });
+        asked
+    }
+
+    #[test]
+    fn a_fullscreen_window_on_any_screen_counts() {
+        for (workspace, expected) in [(1, true), (2, true), (3, false)] {
+            let folder = tempfile::tempdir().unwrap();
+            two_screens(folder.path(), true, workspace);
+            let hypr = Hypr::at(folder.path().to_owned());
+            let screens = hypr.screens().unwrap();
+            let found = is_fullscreen(&hypr, &screens).unwrap();
+            assert_eq!(found, expected, "{workspace}");
+        }
+    }
+
+    /// What Hyprland was asked during a second, in which a title changes all the time.
+    fn asked_in_a_second(visible: bool, fullscreen: i64) -> Vec<String> {
+        use std::io::Write;
+        let folder = tempfile::tempdir().unwrap();
+        let events = folder.path().join(".socket2.sock");
+        let events = std::os::unix::net::UnixListener::bind(events).unwrap();
+        let asked = two_screens(folder.path(), visible, fullscreen);
+        let hypr = Hypr::at(folder.path().to_owned());
+        let follower = thread::spawn(move || follow(&hypr));
+        let (mut connection, _) = events.accept().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        asked.lock().unwrap().clear();
+        for _ in 0..100 {
+            connection.write_all(b"windowtitle>>x\n").unwrap();
+            thread::sleep(Duration::from_millis(10));
+        }
+        let asked = asked.lock().unwrap().clone();
+        drop(connection);
+        follower.join().unwrap().unwrap();
+        asked
+    }
+
+    #[test]
+    fn asks_nothing_without_a_fullscreen_window() {
+        assert_eq!(asked_in_a_second(true, 3), Vec::<String>::new());
+    }
+
+    #[test]
+    fn asks_mostly_for_the_pointer_while_there_is_one() {
+        let asked = asked_in_a_second(false, 2);
+        let pointer = asked.iter().filter(|what| *what == "j/cursorpos").count();
+        assert!((4..=11).contains(&pointer), "{pointer}");
+        assert!(asked.len() - pointer <= 3, "{asked:?}");
     }
 }

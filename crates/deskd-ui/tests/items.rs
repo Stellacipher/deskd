@@ -265,4 +265,13 @@ fn items() {
     desk.tap(Key::Escape);
     desk.open("pets");
     assert!((380..400).contains(&width()), "{}", width());
+
+    // Hyprland is only asked once each, as drawing waits for it.
+    desk.tap(Key::Escape);
+    desk.compositor.queries();
+    desk.open("pets");
+    desk.idle(std::time::Duration::from_millis(150));
+    let mut asked = desk.compositor.queries();
+    asked.sort();
+    assert_eq!(asked, ["layers", "monitors"]);
 }

@@ -1,5 +1,6 @@
 //! The programs that do the work, and the files around them.
 
+use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -72,7 +73,6 @@ pub struct Updates<P = Real> {
 
 impl Updates {
     pub fn new(paths: &Paths) -> Self {
-        let runtime = env::var_os("XDG_RUNTIME_DIR").map_or_else(env::temp_dir, PathBuf::from);
         let manager = Manager::find(&paths.root, exists);
         let sources = Source::ALL.into_iter().filter(|source| match source {
             Source::System => manager.is_some(),
@@ -84,11 +84,17 @@ impl Updates {
             sources: sources.collect(),
             logs: paths.cache.join("updates"),
             state: paths.state.with_file_name(""),
-            lock: runtime.join("updates-menu.lock"),
+            lock: lock_file(env::var_os("XDG_RUNTIME_DIR"), &paths.state),
             helper: "/usr/local/libexec/deskd-updates".into(),
             root: paths.root.clone(),
         }
     }
+}
+
+/// In a folder of the user's own, so that nobody else can block updates.
+fn lock_file(runtime: Option<OsString>, state: &Path) -> PathBuf {
+    let folder = runtime.map_or_else(|| state.to_owned(), PathBuf::from);
+    folder.join("updates-menu.lock")
 }
 
 /// The `deskd` command, also for the daemon, which is another program next to it.
@@ -171,6 +177,25 @@ pub mod tests {
             .programs
             .say("GetServerInformation", "ssss \"swaync\"");
         (folder, updates)
+    }
+
+    #[test]
+    fn the_lock_is_never_in_a_shared_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let state = folder.path().join("state/deskd");
+        let lock = |runtime: Option<&str>| lock_file(runtime.map(Into::into), &state);
+        assert_eq!(
+            lock(Some("/run/user/1")),
+            Path::new("/run/user/1/updates-menu.lock")
+        );
+        assert_eq!(lock(None), state.join("updates-menu.lock"));
+        // Its folder may not be there yet, and what is in the file stays.
+        let (_folder, mut updates) = updates();
+        updates.lock = lock(None);
+        assert!(updates.lock().unwrap().is_some());
+        fs::write(&updates.lock, "x").unwrap();
+        assert!(updates.lock().unwrap().is_some());
+        assert_eq!(fs::read_to_string(&updates.lock).unwrap(), "x");
     }
 
     #[test]

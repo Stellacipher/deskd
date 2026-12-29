@@ -10,8 +10,8 @@ const DNF: &str = r#"case "$*" in
 *"history list"*) echo '[{"id":7,"command_line":"dnf5 upgrade -y","start_time":1798442546}]';;
 *"history info 7"*) echo '[{"packages":[{"nevra":"bash-0:5.3-2.fc45.x86_64","action":"Upgrade"}]}]';;
 esac"#;
-const FLATPAK: &str = r#"case "$1" in
-remote-ls) printf 'app/o.New/x/s\tbbb2\tNew App\t2\n';;
+const FLATPAK: &str = r#"case "$*" in
+*remote-ls*--system*) printf 'app/o.New/x/s\tbbb2\tNew App\t2\n';;
 esac"#;
 
 #[test]

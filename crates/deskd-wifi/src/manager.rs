@@ -42,6 +42,8 @@ type Settings = HashMap<String, HashMap<String, Variant>>;
 pub struct Profile {
     pub path: String,
     pub ssid: Vec<u8>,
+    /// Whether it is for a network without a password.
+    pub is_open: bool,
     /// The only band it may use, if there is one.
     pub band: Option<Band>,
     pub last_used: u64,
@@ -52,6 +54,7 @@ pub struct Profile {
 pub struct Link {
     pub path: String,
     pub ssid: Vec<u8>,
+    pub is_open: bool,
     pub name: String,
     /// The frequency and the speed in Mbit/s, once it has an access point.
     pub point: Option<(u32, u32)>,
@@ -79,14 +82,18 @@ pub struct State {
 }
 
 impl State {
-    pub fn profiles_of(&self, ssid: &[u8]) -> Vec<Profile> {
-        let profiles = self.profiles.iter();
-        let profiles = profiles.filter(|profile| profile.ssid == ssid);
+    pub fn profiles_of(&self, network: &Network) -> Vec<Profile> {
+        let profiles = self
+            .profiles
+            .iter()
+            .filter(|profile| profile.ssid == network.ssid && profile.is_open == network.is_open());
         profiles.cloned().collect()
     }
 
-    pub fn is_current(&self, ssid: &[u8]) -> bool {
-        self.link.as_ref().is_some_and(|link| link.ssid == ssid)
+    pub fn is_current(&self, network: &Network) -> bool {
+        self.link
+            .as_ref()
+            .is_some_and(|link| link.ssid == network.ssid && link.is_open == network.is_open())
     }
 }
 
@@ -256,9 +263,13 @@ fn profile(path: &str, settings: &Settings) -> Option<Profile> {
     }
     let band = wireless.get("band").and_then(Variant::str);
     let used = settings.get("connection")?.get("timestamp");
+    let security = settings.get(SECURITY);
+    let kind = security.and_then(|security| security.get("key-mgmt")?.str());
     Some(Profile {
         path: path.to_owned(),
         ssid: wireless.get("ssid")?.get()?,
+        // OWE encrypts, but lets everyone in.
+        is_open: security.is_none() || kind == Some("owe"),
         band: band.and_then(Band::parse),
         last_used: used.and_then(Variant::get).unwrap_or(0),
     })
@@ -341,7 +352,7 @@ fn link(objects: &Objects, device: &str, profiles: &[Profile]) -> Option<Link> {
         return None;
     }
     let profile = object_path(objects, &active, ACTIVE, "Connection")?;
-    let ssid = &profiles.iter().find(|known| known.path == profile)?.ssid;
+    let profile = profiles.iter().find(|known| known.path == profile)?;
     let point = object_path(objects, device, WIRELESS, "ActiveAccessPoint");
     let frequency = point.and_then(|point| objects.get(&point, POINT, "Frequency"));
     let speed: u32 = objects.get(device, WIRELESS, "Bitrate").unwrap_or(0);
@@ -354,7 +365,8 @@ fn link(objects: &Objects, device: &str, profiles: &[Profile]) -> Option<Link> {
         Some((address, gateway.unwrap_or("?".into())))
     });
     Some(Link {
-        ssid: ssid.clone(),
+        ssid: profile.ssid.clone(),
+        is_open: profile.is_open,
         name: objects.get(&active, ACTIVE, "Id").unwrap_or_default(),
         point: frequency.map(|frequency| (frequency, speed / 1000)),
         address,

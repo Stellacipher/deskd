@@ -152,12 +152,12 @@ impl Owner for WifiMenu {
                 }
             }))
         };
-        let mut rows = vec![if state.is_current(&network.ssid) {
+        let mut rows = vec![if state.is_current(&network) {
             row("disconnect", "Disconnect", None, Self::disconnect)
         } else {
             row("connect", "Connect", None, Self::connect)
         }];
-        let profiles = state.profiles_of(&network.ssid);
+        let profiles = state.profiles_of(&network);
         let Some(profile) = profiles.first() else {
             return rows;
         };
@@ -203,8 +203,10 @@ impl Owner for WifiMenu {
     }
 }
 
-fn key_of(ssid: &[u8]) -> String {
-    ssid.iter().map(|byte| format!("{byte:02x}")).collect()
+fn key_of(network: &Network) -> String {
+    let name: String = network.ssid.iter().map(|b| format!("{b:02x}")).collect();
+    let end = if network.is_open() { "-open" } else { "" };
+    name + end
 }
 
 /// A name chosen by others, on one line.
@@ -229,9 +231,7 @@ impl WifiMenu {
     fn network(&self, key: &str) -> Option<Network> {
         let state = self.state.borrow();
         let mut networks = state.networks.iter();
-        networks
-            .find(|network| key_of(&network.ssid) == key)
-            .cloned()
+        networks.find(|network| key_of(network) == key).cloned()
     }
 
     // Reading
@@ -290,19 +290,20 @@ impl WifiMenu {
         }
         let mut items: Vec<(u8, Item)> = Vec::new();
         for network in &state.networks {
-            let (rank, mark) = if state.is_current(&network.ssid) {
+            let (rank, mark) = if state.is_current(network) {
                 (0, "✓")
-            } else if !state.profiles_of(&network.ssid).is_empty() {
+            } else if !state.profiles_of(network).is_empty() {
                 (1, "•")
             } else {
                 (2, "")
             };
             let strength = network.strength;
+            let open = if network.is_open() { "open  " } else { "" };
             let item = Item {
-                key: key_of(&network.ssid),
+                key: key_of(network),
                 name: name_of(&network.ssid),
                 mark: mark.into(),
-                info: format!("{} {strength}%", signal_icon(strength)),
+                info: format!("{open}{} {strength}%", signal_icon(strength)),
             };
             items.push((rank, item));
         }
@@ -434,7 +435,7 @@ impl WifiMenu {
 
     fn connect(&self, network: Network) {
         let Some(device) = self.device() else { return };
-        let profiles = self.state.borrow().profiles_of(&network.ssid);
+        let profiles = self.state.borrow().profiles_of(&network);
         let name = name_of(&network.ssid);
         if let Some(profile) = profiles.first() {
             let path = profile.path.clone();
@@ -463,7 +464,7 @@ impl WifiMenu {
 
     /// Ask for a network's password, and use it.
     fn ask_password(&self, network: Network, act: fn(&Self, Network, String)) {
-        let (menu, key) = (self.this.clone(), key_of(&network.ssid));
+        let (menu, key) = (self.this.clone(), key_of(&network));
         let hint = format!("Password for {}", name_of(&network.ssid));
         let entry = Row::entry(&format!("{key}/password"), &hint, "", true, move |text| {
             let Some(menu) = menu.upgrade() else { return };
@@ -484,7 +485,7 @@ impl WifiMenu {
 
     /// Give a saved network another password, and connect.
     fn change_password(&self, network: Network, password: String) {
-        let profile = self.state.borrow().profiles_of(&network.ssid);
+        let profile = self.state.borrow().profiles_of(&network);
         let (Some(profile), Some(device)) = (profile.into_iter().next(), self.device()) else {
             return;
         };
@@ -543,7 +544,7 @@ impl WifiMenu {
     }
 
     fn forget(&self, network: Network) {
-        let profiles = self.state.borrow().profiles_of(&network.ssid);
+        let profiles = self.state.borrow().profiles_of(&network);
         let name = name_of(&network.ssid);
         self.run(&format!("Forgetting {name}…"), async move |menu| {
             let mut end = format!("Forgot {name}");
@@ -559,14 +560,14 @@ impl WifiMenu {
     /// Limit a network to a band. If that doesn't work, go back to the old one.
     fn set_band(&self, network: Network, band: Option<Band>) {
         let state = self.state.borrow();
-        let profile = state.profiles_of(&network.ssid).into_iter().next();
+        let profile = state.profiles_of(&network).into_iter().next();
         let (Some(profile), Some(device)) = (profile, state.device.clone()) else {
             return;
         };
         if profile.band == band {
             return;
         }
-        let is_current = state.is_current(&network.ssid);
+        let is_current = state.is_current(&network);
         drop(state);
         let name = name_of(&network.ssid);
         let label = |band: Option<Band>| band.map_or("any band", Band::name);

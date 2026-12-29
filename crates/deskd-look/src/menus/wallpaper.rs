@@ -201,8 +201,8 @@ impl WallpaperMenu {
         self.waiting.replace((0..tiles.len()).collect());
         self.tiles.replace(tiles);
         self.fit(&self.context.look());
-        let workers = thread::available_parallelism().map_or(2, usize::from);
-        for _ in 0..workers {
+        let cores = thread::available_parallelism().map_or(2, usize::from);
+        for _ in 0..workers(cores) {
             self.load_next();
         }
     }
@@ -327,6 +327,11 @@ impl WallpaperMenu {
     }
 }
 
+/// How many images to make small at once. Large ones take a lot of memory.
+fn workers(cores: usize) -> usize {
+    (cores / 2).clamp(1, 4)
+}
+
 fn key(image: &Path) -> String {
     format!("image {}", image.display())
 }
@@ -350,6 +355,13 @@ fn thumbnail(paths: &Paths, image: &Path) -> Option<PathBuf> {
     let kind = image.extension()?.to_str()?.to_ascii_lowercase();
     let made = run(&[
         "magick",
+        // Several run at once.
+        "-limit",
+        "thread",
+        "1",
+        // Lets JPEGs be read at a part of their size, but no smaller than this.
+        "-define",
+        "jpeg:size=960x540",
         &format!("{kind}:{}", image.to_str()?),
         "-auto-orient",
         "-thumbnail",
@@ -366,4 +378,14 @@ fn thumbnail(paths: &Paths, image: &Path) -> Option<PathBuf> {
     }
     fs::rename(&part, &small).ok()?;
     Some(small)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaves_the_computer_some_room() {
+        assert_eq!([1, 2, 4, 32].map(workers), [1, 1, 2, 4]);
+    }
 }

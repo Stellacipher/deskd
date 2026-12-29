@@ -142,6 +142,8 @@ impl Fake {
             ("Office", 25, 5500, 1, EAP),
             ("Attic", 10, 2412, 1, 0),
             ("", 99, 2412, 0, 0),
+            // Pretends to be the one with a password.
+            ("New", 90, 2412, 0, 0),
         ] {
             let name = format!("/point/{}", points.len());
             let point = self.add(&name, &format!("{NM}.AccessPoint"), "", |_, _, _| None);
@@ -168,13 +170,16 @@ impl Fake {
             ("timestamp".into(), used.to_variant()),
             ("id".into(), ssid.to_variant()),
         ]);
-        let settings = [
+        let mut settings: Settings = [
             ("802-11-wireless".into(), wireless),
             ("connection".into(), connection),
-        ];
-        self.saved
-            .borrow_mut()
-            .insert(name.clone(), settings.into());
+        ]
+        .into();
+        if ssid != "cafe" {
+            let security = HashMap::from([("key-mgmt".into(), "wpa-psk".to_variant())]);
+            settings.insert("802-11-wireless-security".into(), security);
+        }
+        self.saved.borrow_mut().insert(name.clone(), settings);
         let methods = "<method name='GetSettings'><arg type='a{sa{sv}}' direction='out'/></method>
             <method name='Update'><arg type='a{sa{sv}}' direction='in'/></method>
             <method name='Delete'/>";
@@ -288,6 +293,12 @@ fn wifi() {
     assert!(desk.shows("Home  5 GHz ch 36  866 Mbit/s"));
     assert!(desk.shows("10.0.0.7  via 10.0.0.1") && desk.shows("↓ …   ↑ …"));
     assert!(!desk.shows("isn't running") && !desk.shows("99%"));
+    let open = |strength: &str| {
+        let texts = desk.texts();
+        let mut texts = texts.iter().filter(|text| text.ends_with(strength));
+        texts.next().unwrap().starts_with("open")
+    };
+    assert!(open(" 90%") && open(" 30%") && !open(" 45%") && !open(" 81%"));
     let texts = desk.texts();
     let place = |name: &str| texts.iter().position(|text| text == name).unwrap();
     let places = ["Home", "Attic", "cafe", "New", "Office"].map(place);
@@ -350,6 +361,8 @@ fn wifi() {
     desk.wait("the end", || desk.shows("Connected to New"));
     assert_eq!(fake.calls(), [join("right password")]);
     assert_eq!(fake.saved.borrow().len(), 3, "it is saved now");
+    let count = |mark: &str| desk.texts().iter().filter(|text| *text == mark).count();
+    assert_eq!(count("✓"), 1, "not also the open one");
 
     // An open one. The menu is closed meanwhile.
     fake.ends.set(1);

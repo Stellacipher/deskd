@@ -96,12 +96,17 @@ impl Hypr {
             .collect())
     }
 
-    /// The space Waybar takes at the top of the focused screen, where menus open.
-    pub fn bar_height(&self) -> i32 {
+    /// The focused screen, where menus open, and the space Waybar takes at its top.
+    pub fn place(&self) -> (Option<Screen>, i32) {
+        let screens = self.screens().unwrap_or_default();
+        let height = self.bar_height(&screens);
+        (screens.into_iter().find(|screen| screen.focused), height)
+    }
+
+    fn bar_height(&self, screens: &[Screen]) -> i32 {
         let Ok(layers) = self.query("layers") else {
             return DEFAULT_BAR_HEIGHT;
         };
-        let screens = self.screens().unwrap_or_default();
         let height = |screen: &Screen| Some(Bar::on(&layers, &screen.name)?.bottom - screen.y);
         let focused = screens.iter().find(|screen| screen.focused);
         focused
@@ -121,6 +126,8 @@ pub struct Screen {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// The number of the workspace that it shows.
+    pub workspace: Option<i64>,
 }
 
 impl Screen {
@@ -140,6 +147,7 @@ impl Screen {
             y: number("y")? as i32,
             width,
             height,
+            workspace: screen["activeWorkspace"]["id"].as_i64(),
         })
     }
 
@@ -302,13 +310,15 @@ mod tests {
                 }
             });
             let hypr = Hypr::at(folder.path().to_owned());
-            assert_eq!(hypr.bar_height(), height, "{focused}");
+            let (screen, found) = hypr.place();
+            assert_eq!(found, height, "{focused}");
+            assert_eq!(screen.unwrap().name, focused);
         }
     }
 
     #[test]
     fn bar_height_without_hyprland_is_29() {
-        assert_eq!(Hypr::at("/nonexistent".into()).bar_height(), 29);
+        assert_eq!(Hypr::at("/nonexistent".into()).place(), (None, 29));
     }
 
     #[test]

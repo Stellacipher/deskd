@@ -208,4 +208,14 @@ fn keybinds() {
     desk.write(toml, "[keys]\n\"apps.term\" = \"X\"\n");
     desk.host.reload_all();
     assert!(desk.notes().join("").contains("keybinds.toml, line 2"));
+
+    // Saved twice in a row. Hyprland never gets the first, which is undone after a while.
+    live(bind("Terminal", 64, "B"), &[]);
+    desk.write(toml, "[keys]\n\"apps.term\" = \"MOD + A\"\n");
+    desk.host.reload_all();
+    desk.idle(Duration::from_millis(100));
+    desk.write(toml, "[keys]\n\"apps.term\" = \"MOD + B\"\n");
+    desk.host.reload_all();
+    desk.idle(Duration::from_millis(3000));
+    desk.wait("the second", || desk.read(COPY).contains("MOD + B"));
 }

@@ -11,7 +11,7 @@ use deskd_ui::glib::translate::IntoGlib;
 use deskd_ui::gtk4::Label;
 use deskd_ui::gtk4::prelude::*;
 use deskd_ui::items::{Detail, Item, Items, Owner};
-use deskd_ui::jobs::{Timer, after, background};
+use deskd_ui::jobs::{Newest, Timer, after};
 use deskd_ui::menu::{Card, Context, Menu, Press};
 use deskd_ui::rows::{Row, info_label};
 use deskd_ui::{gdk, gio, glib};
@@ -45,6 +45,8 @@ pub struct KeybindsMenu {
     /// What the user is being asked about.
     action: RefCell<Option<glib::JoinHandle<()>>>,
     saving: Cell<bool>,
+    /// Applies changes of the file, one after the other.
+    syncs: Rc<Newest<(Store, Changes), anyhow::Result<()>>>,
     capture: RefCell<Option<Capture>>,
     section: Row,
     items: OnceCell<Rc<Items>>,
@@ -73,7 +75,7 @@ impl Menu for KeybindsMenu {
     fn new(context: &Context, changes: Changes) -> Rc<Self> {
         let store = Store::new(context.paths.clone(), context.hypr.clone());
         let menu = Rc::new_cyclic(|this: &Weak<Self>| {
-            let relist = this.clone();
+            let (relist, synced) = (this.clone(), this.clone());
             Self {
                 this: this.clone(),
                 context: context.clone(),
@@ -83,6 +85,15 @@ impl Menu for KeybindsMenu {
                 search: RefCell::default(),
                 action: RefCell::default(),
                 saving: Cell::default(),
+                syncs: Newest::new(
+                    |(store, changes)| store.sync(&changes),
+                    move |result| {
+                        if let (Err(error), Some(menu)) = (result, synced.upgrade()) {
+                            let error = clean(&format!("{error:#}"));
+                            menu.context.notify("Keybinds not applied", &error);
+                        }
+                    },
+                ),
                 capture: RefCell::default(),
                 section: Row::choice("section", "Section", None, move |_| {
                     if let Some(menu) = relist.upgrade() {
@@ -141,16 +152,7 @@ impl Menu for KeybindsMenu {
     fn config_changed(&self, changes: Changes) {
         let is_new = self.changes.replace(changes.clone()) != changes;
         if !self.saving.get() {
-            let (store, menu) = (self.store.clone(), self.this.clone());
-            background(
-                move || store.sync(&changes),
-                move |result| {
-                    if let (Err(error), Some(menu)) = (result, menu.upgrade()) {
-                        let error = clean(&format!("{error:#}"));
-                        menu.context.notify("Keybinds not applied", &error);
-                    }
-                },
-            );
+            self.syncs.start((self.store.clone(), changes));
         }
         if is_new && self.context.is_open(Self::NAME) && self.action.borrow().is_none() {
             self.relist();

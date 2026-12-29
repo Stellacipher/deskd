@@ -1,5 +1,6 @@
 //! Scans as the menu starts them, with a stand-in clamscan.
 
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::{env, fs};
@@ -56,7 +57,8 @@ fn a_finding() {
         printf 'Infected files: 0\nScanned files: 3\nInfected files: 1\n'; exit 1";
     let scan = run(&["clamav-scan", "home"], clamscan, "");
     assert!(
-        scan.ran.starts_with("clamscan -r --infected ~\n"),
+        scan.ran
+            .starts_with("clamscan -r --infected --alert-exceeds-max=yes ~\n"),
         "{}",
         scan.ran
     );
@@ -100,12 +102,68 @@ fn clean_or_failed() {
     assert!(scan.ran.contains("ended with errors"), "{}", scan.ran);
     // A path that looks like an option.
     let scan = run(&["clamav-scan", "path", "--", "-x"], summary, "");
-    assert!(scan.ran.contains("--infected ~/-x\n"), "{}", scan.ran);
+    assert!(scan.ran.contains("=yes ~/-x\n"), "{}", scan.ran);
+}
+
+#[test]
+fn a_system_scan_leaves_out_only_what_is_not_on_a_disk() {
+    let scan = run(&["clamav-scan", "system"], "", "");
+    let words = scan.ran.split_whitespace();
+    let mut pattern = words.filter_map(|word| word.strip_prefix("--exclude-dir="));
+    let pattern = pattern.next_back().unwrap();
+    let is_left_out = |path: &str| {
+        let mut grep = Command::new("grep");
+        let grep = grep.args(["-qE", pattern]).stdin(Stdio::piped()).spawn();
+        let mut grep = grep.unwrap();
+        writeln!(grep.stdin.take().unwrap(), "{path}").unwrap();
+        grep.wait().unwrap().success()
+    };
+    for path in [
+        "/proc",
+        "/proc/1",
+        "/sys",
+        "/dev",
+        "/run/user",
+        "/tmp/.X11-unix",
+    ] {
+        assert!(is_left_out(path), "{path}");
+    }
+    for path in [
+        "/process-data",
+        "/system-backup",
+        "/devel",
+        "/runner",
+        "/tmp/aX11-unix",
+        "/home/dev",
+    ] {
+        assert!(!is_left_out(path), "{path}");
+    }
+}
+
+#[test]
+fn files_over_the_limits_are_not_called_clean() {
+    let limit = "Heuristics.Limits.Exceeded.MaxFileSize FOUND";
+    let big = format!("echo '/a.iso: {limit}'; echo 'Scanned files: 3'");
+    let scan = run(
+        &["clamav-scan", "home"],
+        &format!("{big}; echo 'Infected files: 1'; exit 1"),
+        "",
+    );
+    let text = "-u normal -- ClamAV: Home Nothing found in 3 files. 1 too large to check fully";
+    assert!(scan.ran.contains(text), "{}", scan.ran);
+    // A real finding still counts, also in a file whose name looks like the other.
+    let scan = run(
+        &["clamav-scan", "home"],
+        &format!("{big}; echo '/b: Eicar FOUND'; echo 'Infected files: 1'; exit 1"),
+        "",
+    );
+    let text = "-u critical -- ClamAV: Home 1 infected of 3 files. 1 too large to check fully";
+    assert!(scan.ran.contains(text), "{}", scan.ran);
 }
 
 #[test]
 fn updating() {
-    let update = run(&["clamav-update"], "", "");
+    let update = run(&["clamav-update"], "", "[ \"$1\" != show ] || echo yes");
     assert!(
         update
             .ran
@@ -114,6 +172,15 @@ fn updating() {
         update.ran
     );
     assert!(update.ran.contains("Checking for new"), "{}", update.ran);
+    // Not every distribution's service can be reloaded. It also checks as it starts.
+    let update = run(&["clamav-update"], "", "[ \"$1\" != show ] || echo no");
+    assert!(
+        update
+            .ran
+            .contains("pkexec systemctl restart clamav-freshclam.service"),
+        "{}",
+        update.ran
+    );
     let update = run(&["clamav-update"], "", "exit 3");
     assert!(!update.ran.contains("pkexec"), "{}", update.ran);
     assert!(update.ran.contains("isn't running"), "{}", update.ran);

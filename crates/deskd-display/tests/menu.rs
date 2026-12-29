@@ -19,13 +19,15 @@ fn monitor(id: u32, name: &str) -> Value {
 const TRIAL: &str = r#"
 for last; do :; done; printf '%s\n' "$last" >"$HOME/trial"
 [ ! -e "$HOME/refuse" ] || { printf 'problem\tNo such mode\ndone\t\n'; exit; }
-printf 'applied\t\n'; read answer; echo "$answer" >"$HOME/answer"; printf 'done\t\n'"#;
+printf 'applied\t\n'; read answer; echo "$answer" >"$HOME/answer"
+[ "$answer" != keep ] || cat "$HOME/end"; printf 'done\t\n'"#;
 
 #[test]
 #[ignore = "needs a display: scripts/test-headless.sh"]
 fn displays() {
     let desk = Desk::new();
     desk.program("systemd-run", TRIAL);
+    desk.write("end", "saved\t\n");
     desk.write(
         ".config/deskd/display.toml",
         "[\"desc:Maker DP-1\"]\nposition = \"auto-left\"\n",
@@ -84,6 +86,21 @@ fn displays() {
     desk.wait("the end", || desk.shows("Saved"));
     assert_eq!(desk.read("answer"), "keep\n");
     assert!(!desk.shows("Keep these settings"));
+
+    // The answer came too late, or saving failed.
+    for (end, text) in [
+        ("", "Undone"),
+        ("unsaved\tDisk full\n", "Not saved: Disk full"),
+    ] {
+        desk.write("end", end);
+        desk.go_to("Scale");
+        desk.tap(Key::Right);
+        desk.tap(Key::a);
+        desk.wait("the question", || desk.shows("Undone in"));
+        desk.tap(Key::y);
+        desk.wait("the end", || desk.shows(text) && !desk.shows("Undone in"));
+        assert!(!desk.shows("Saved"));
+    }
 
     // Undone, by choice and by closing the menu.
     desk.tap(Key::o);

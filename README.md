@@ -68,6 +68,10 @@ They use `systemctl`, `systemd-run`, `pkexec`, `playerctl`, `wpctl`, `pactl`, `b
 `notify-send`, `busctl`, `curl` and `setpriv`. Some menus also need a terminal or a power
 profile service.
 
+Waybar's modules for these fields need `"return-type": "json"`, and the one for `media-info`
+also `"escape": true`: titles come from web pages and files, and could otherwise change how the
+bar looks.
+
 These are optional: Alacritty and rofi, or others
 under `[apps]` in `config.toml`; swaync for the bell and the notification panel; `clamscan` for
 virus scans; `ncdu` to see what fills a disk; and for

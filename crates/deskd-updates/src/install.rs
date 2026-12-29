@@ -8,10 +8,12 @@ use deskd_core::paths::Paths;
 use jiff::{Timestamp, ZonedDateTime};
 use rustix::fs::{Access, access};
 
-use crate::packages::{Action, Source, Step, TIMER};
+use crate::packages::{Action, Source, Step, TIMER, installation};
 use crate::past::{Detail, flatpak_changes};
 use crate::programs::{Programs, Updates};
 use crate::report::Note;
+
+const NOT_HELD: &str = "Could not save held packages";
 
 /// Do steps, given as an action, a source and a key each.
 pub fn install(paths: &Paths, words: &[String]) -> Result<()> {
@@ -55,7 +57,7 @@ impl<P: Programs> Updates<P> {
     }
 
     fn run(&self, steps: &[Step]) -> Result<()> {
-        let Some(_lock) = self.lock()? else {
+        let Some(_lock) = self.lock_soon()? else {
             self.notify("Updates", "An update is already running", "normal");
             return Ok(());
         };
@@ -79,9 +81,14 @@ impl<P: Programs> Updates<P> {
         if is_installing {
             self.notify("Updates", "Installing updates…", "normal");
         }
-        let (flatpaks, as_root): (Vec<&Step>, Vec<&Step>) = steps
+        // The user's own Flatpaks need no root, and neither do updates of the others.
+        let is_own =
+            |step: &Step| step.source == Source::Flatpak && installation(&step.key).0 == "--user";
+        let (flatpaks, others): (Vec<&Step>, Vec<&Step>) = steps
             .iter()
             .partition(|step| is_install(step) && step.source == Source::Flatpak);
+        let (own_holds, as_root): (Vec<&Step>, Vec<&Step>) =
+            others.into_iter().partition(|step| is_own(step));
         let (mut failed, mut details) = (Vec::new(), Vec::new());
 
         if !as_root.is_empty() {
@@ -103,7 +110,7 @@ impl<P: Programs> Updates<P> {
                 }
                 90 => {
                     let body = "Nothing was installed. Click for the log";
-                    show_log("Could not save held packages", body.into(), true)?;
+                    show_log(NOT_HELD, body.into(), true)?;
                     return Ok(());
                 }
                 _ => failed.push(Source::System.name()),
@@ -114,10 +121,32 @@ impl<P: Programs> Updates<P> {
             }
         }
 
-        if !flatpaks.is_empty() {
-            let mut words = vec!["flatpak", "update", "-y", "--noninteractive"];
-            words.extend(flatpaks.iter().map(|step| step.key.as_str()));
+        for step in own_holds {
+            let mut words = vec!["flatpak", "mask", "--user"];
+            if step.action == Action::Release {
+                words.push("--remove");
+            }
+            words.push(installation(&step.key).1);
             if self.programs.status(&words, Some(&log))? != 0 {
+                let body = "No Flatpaks were updated. Click for the log";
+                show_log(NOT_HELD, body.into(), true)?;
+                return Ok(());
+            }
+        }
+
+        if !flatpaks.is_empty() {
+            let mut is_failed = false;
+            for option in ["--system", "--user"] {
+                let refs = flatpaks.iter().map(|step| installation(&step.key));
+                let refs = refs.filter(|(other, _)| *other == option);
+                let refs: Vec<&str> = refs.map(|(_, name)| name).collect();
+                if !refs.is_empty() {
+                    let words = ["flatpak", "update", option, "-y", "--noninteractive"];
+                    let words = [&words[..], &refs].concat();
+                    is_failed |= self.programs.status(&words, Some(&log))? != 0;
+                }
+            }
+            if is_failed {
                 failed.push(Source::Flatpak.name());
             }
             let text = fs::read(&log)?;
@@ -200,9 +229,35 @@ mod tests {
         assert_eq!(ran[0], "pkexec /bin/true hold system bb install system aa");
         assert_eq!(
             ran[1..],
-            ["flatpak update -y --noninteractive app/o.N/x/s"],
+            ["flatpak update --system -y --noninteractive app/o.N/x/s"],
             "the helper gives its log, as not everyone can read the journal"
         );
+    }
+
+    /// Root has nothing to do with these.
+    #[test]
+    fn flatpaks_of_the_user() {
+        let (_folder, updates) = updates();
+        let words = "hold flatpak user:app/o.A/x/s release flatpak user:app/o.B/x/s \
+                     install flatpak user:app/o.B/x/s install flatpak app/o.N/x/s";
+        end(&updates, words);
+        assert_eq!(
+            ran(&updates),
+            [
+                "flatpak mask --user app/o.A/x/s",
+                "flatpak mask --user --remove app/o.B/x/s",
+                "flatpak update --system -y --noninteractive app/o.N/x/s",
+                "flatpak update --user -y --noninteractive app/o.B/x/s",
+            ]
+        );
+        let end = end(&updates, "hold flatpak user:app/o.A/x/s");
+        assert_eq!(end, "normal Updates Held packages saved");
+        ran(&updates);
+
+        updates.programs.statuses.replace(vec![("mask", 1)]);
+        let end = self::end(&updates, words);
+        assert!(end.contains("Could not save held packages"), "{end}");
+        assert_eq!(ran(&updates).len(), 1, "nothing is installed");
     }
 
     #[test]

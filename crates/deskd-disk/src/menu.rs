@@ -1,8 +1,10 @@
 //! The disk menu.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
 
 use deskd_core::text::clean;
 use deskd_ui::edge::Along;
@@ -14,11 +16,16 @@ use deskd_ui::{gio, glib};
 
 use crate::mounts::{DF, Mount, parse, percent};
 
+/// How long a measured size counts. Measuring reads every folder.
+const FRESH: Duration = Duration::from_secs(5 * 60);
+
 pub struct DiskMenu {
     this: Weak<Self>,
     context: Context,
     /// With the size that was measured, for parts of a disk.
     mounts: RefCell<Vec<(Mount, Option<String>)>>,
+    /// What was measured, by path, and when.
+    known: RefCell<HashMap<String, (Instant, String)>>,
     /// Counts the openings, so that what is left of an earlier one doesn't matter.
     opening: Cell<u32>,
     /// What measures, to be stopped when the menu closes.
@@ -37,6 +44,7 @@ impl Menu for DiskMenu {
             this: this.clone(),
             context: context.clone(),
             mounts: RefCell::default(),
+            known: RefCell::default(),
             opening: Cell::default(),
             running: RefCell::default(),
             items: OnceCell::new(),
@@ -63,6 +71,7 @@ impl Menu for DiskMenu {
     }
 
     fn closed(&self) {
+        self.opening.set(self.opening.get().wrapping_add(1)); // measure nothing more
         for program in self.running.take() {
             program.force_exit();
         }
@@ -107,19 +116,31 @@ impl DiskMenu {
         } else {
             "Select one to see what uses its space"
         });
-        for mount in mounts.iter().filter(|mount| mount.is_part) {
-            let (menu, path) = (self.this.clone(), mount.path.clone());
-            glib::spawn_future_local(async move {
-                if let Some(menu) = menu.upgrade() {
-                    menu.measure(path).await;
-                }
-            });
-        }
-        let mounts = mounts.into_iter().map(|mount| (mount, None));
-        self.mounts.replace(mounts.collect());
+        self.known
+            .borrow_mut()
+            .retain(|_, (measured, _)| measured.elapsed() < FRESH);
+        let mounts = mounts.into_iter().map(|mount| {
+            let known = self.known.borrow();
+            let size = known.get(&mount.path).filter(|_| mount.is_part);
+            let size = size.map(|(_, size)| size.clone());
+            (mount, size)
+        });
+        let mounts: Vec<_> = mounts.collect();
+        let unknown = mounts
+            .iter()
+            .filter(|(mount, size)| mount.is_part && size.is_none());
+        let unknown: Vec<String> = unknown.map(|(mount, _)| mount.path.clone()).collect();
+        self.mounts.replace(mounts);
         self.show();
         if let Some(first) = self.items().first() {
             self.items().select(&first); // until now there was only Back
+        }
+        // One at a time, as they are parts of the same disk.
+        for path in unknown {
+            self.measure(path).await;
+            if self.opening.get() != opening {
+                return;
+            }
         }
     }
 
@@ -131,7 +152,12 @@ impl DiskMenu {
         if self.opening.get() != opening {
             return;
         }
-        let used = text.split_whitespace().next().unwrap_or("?").to_owned();
+        let used = text.split_whitespace().next();
+        if let Some(used) = used {
+            let size = (Instant::now(), used.to_owned());
+            self.known.borrow_mut().insert(path.clone(), size);
+        }
+        let used = used.unwrap_or("?").to_owned();
         for (mount, measured) in &mut *self.mounts.borrow_mut() {
             if mount.path == path {
                 measured.replace(used.clone());
