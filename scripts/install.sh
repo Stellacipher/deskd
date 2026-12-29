@@ -56,6 +56,17 @@ fi
 log "Building and installing"
 cargo install --path crates/deskd --locked --root "$HOME/.cargo"
 
+log "Hyprland's Lua files"
+LUA=$HOME/.local/share/deskd/lua
+for file in hypr/deskd/*.lua; do
+    install -D -m 0644 "$file" "$LUA/deskd/${file##*/}"
+done
+for name in monitors pointer keybinds; do
+    if ! grep -qsF "deskd.$name" "$CONFIG/hypr/hyprland.lua"; then
+        note "hyprland.lua doesn't load deskd.$name, which that menu needs; see Hyprland in the README"
+    fi
+done
+
 log "Services"
 # battery-log.timer is only installed: the battery usage menu switches it on.
 for unit in "$UNIT" "$BATTERY.service" "$BATTERY.timer" battery-log.service battery-log.timer \

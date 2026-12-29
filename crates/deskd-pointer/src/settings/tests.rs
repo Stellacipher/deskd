@@ -324,10 +324,7 @@ fn sync_catches_up_with_the_toml() {
 
 #[test]
 fn defaults_match_pointer_lua() {
-    let Ok(paths) = Paths::from_env() else { return };
-    let Ok(lua) = fs::read_to_string(paths.user_config.join("hypr/pointer.lua")) else {
-        return;
-    };
+    let lua = include_str!("../../../../hypr/deskd/pointer.lua");
     let block = lua
         .split_once("local values = {")
         .unwrap()

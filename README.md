@@ -17,8 +17,37 @@ updates menu install and hold packages, and update automatically, which needs a 
 runs as root. Automatic updates stay off until the menu switches them on. Arch has none, and
 there and on Tumbleweed an update always takes everything that isn't held.
 
-For Hyprland deskd writes `pointer.conf`, `monitors.conf` and `keybinds.conf` in
-`~/.local/state/deskd/hypr`, which Hyprland's Lua configuration has to read.
+### Hyprland
+
+The displays, pointer and keybinds menus need Hyprland to load deskd's Lua files, which
+`install.sh` puts in `~/.local/share/deskd/lua`. Add this to `~/.config/hypr/hyprland.lua`,
+after your own `hl.monitor` and `hl.config`, so that the menus win:
+
+```lua
+package.path = os.getenv("HOME") .. "/.local/share/deskd/lua/?.lua;" .. package.path
+require("deskd.monitors")
+require("deskd.pointer")
+```
+
+The keybinds menu lists and changes the binds that are declared through deskd. `MOD` is the key
+chosen in the menu:
+
+```lua
+local binds = require("deskd.keybinds")
+-- An id of your choice, the name in the menu, the default keys, what it does, and options.
+binds.bind("apps.terminal", "Terminal", "MOD + Return", hl.dsp.exec_cmd("alacritty"))
+binds.bind("apps.keybinds", "Keybinds", "MOD + K",
+    hl.dsp.exec_cmd("~/.cargo/bin/deskd toggle keybinds"), { protected = true })
+binds.finish() -- once, after the last bind
+```
+
+The options are Hyprland's, and `readonly` (the menu can't change it) and `protected` (the menu
+asks first). The part of an id before the first dot is its section in the menu. Binds in a submap
+go in `binds.define_submap(name, function() ... end)`. Binds made with `hl.bind` still work, but
+the menu doesn't show them.
+
+These files read what deskd writes in `~/.local/state/deskd/hypr`, so your settings also apply
+while deskd isn't running.
 
 ### Packages
 
@@ -222,6 +251,7 @@ cp examples/hooks/theme.d/zed ~/.config/deskd/hooks/theme.d/
 
 - `cargo test --workspace`, and `scripts/test-headless.sh` for the tests that need a
   display (needs `weston`).
+- `for test in hypr/tests/*.lua; do luajit "$test"; done` for the Lua files that Hyprland loads.
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `scripts/measure.py` measures the start, the memory and how fast each menu opens.
 

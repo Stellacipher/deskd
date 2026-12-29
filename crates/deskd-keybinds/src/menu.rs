@@ -25,10 +25,10 @@ use crate::store::{Store, declared};
 
 /// Ends just before keybinds.lua restores normal binds by itself.
 const CAPTURE_TIME: Duration = Duration::from_millis(9500);
-const PAUSE: &str = r#"require("keybinds").capture()"#;
+const PAUSE: &str = r#"require("deskd.keybinds").capture()"#;
 const CHECK_PAUSED: &str =
     r#"if hl.get_current_submap() ~= "capture" then error("not paused") end"#;
-const GO_ON: &str = r#"require("keybinds").release()"#;
+const GO_ON: &str = r#"require("deskd.keybinds").release()"#;
 
 const ALL: &str = "all";
 const MOD_ROW: &str = "mod";

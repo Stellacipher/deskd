@@ -12,8 +12,7 @@ use deskd_core::paths::Paths;
 use serde::Deserialize;
 
 const HEADER: &str = "# Written by deskd from pointer.toml. Changes here are lost.\n";
-const APPLY: &str =
-    r#"package.loaded.pointer = nil; assert(require("pointer"), "settings rejected")"#;
+const APPLY: &str = r#"package.loaded["deskd.pointer"] = nil; assert(require("deskd.pointer"), "settings rejected")"#;
 
 pub const LOWEST: f64 = 0.1;
 pub const HIGHEST: f64 = 10.0;
